@@ -79,6 +79,8 @@ public enum KeyAction: Hashable, Sendable {
     case convert
     case confirm
     case space
+    /// 全角空白の入力（未確定文字列があれば確定してから入れる）
+    case fullWidthSpace
     case returnKey
     /// ゛゜小 の巡回
     case modifierCycle
@@ -99,7 +101,7 @@ extension KeyAction {
     public enum Kind: String, CaseIterable, Identifiable, Sendable {
         case none, input, deleteBackward, deleteSentence, deleteLine, deleteWord, deleteCount
         case undoDelete, undo, cursorLeft, cursorRight, switchMode, cycleMode, nextProfile
-        case cycleAlignment, setAlignment, convert, confirm, space, returnKey
+        case cycleAlignment, setAlignment, convert, confirm, space, fullWidthSpace, returnKey
         case modifierCycle, dakuten, handakuten, smallKana, toggleCase
         case globeOrEmoji, nextKeyboard, dismissKeyboard, phraseList, quickMenu
 
@@ -126,6 +128,7 @@ extension KeyAction {
             case .convert: "変換"
             case .confirm: "確定"
             case .space: "空白"
+            case .fullWidthSpace: "全角空白"
             case .returnKey: "改行"
             case .modifierCycle: "゛゜小 切り替え"
             case .dakuten: "濁点"
@@ -162,6 +165,7 @@ extension KeyAction {
         case .convert: .convert
         case .confirm: .confirm
         case .space: .space
+        case .fullWidthSpace: .fullWidthSpace
         case .returnKey: .returnKey
         case .modifierCycle: .modifierCycle
         case .dakuten: .dakuten
@@ -198,6 +202,7 @@ extension KeyAction {
         case .convert: self = .convert
         case .confirm: self = .confirm
         case .space: self = .space
+        case .fullWidthSpace: self = .fullWidthSpace
         case .returnKey: self = .returnKey
         case .modifierCycle: self = .modifierCycle
         case .dakuten: self = .dakuten
@@ -256,6 +261,7 @@ extension KeyAction {
         case .convert: "変換"
         case .confirm: "確定"
         case .space: "空白"
+        case .fullWidthSpace: "全角"
         case .returnKey: "改行"
         case .modifierCycle: "゛゜小"
         case .dakuten: "゛"

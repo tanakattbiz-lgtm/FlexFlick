@@ -244,7 +244,6 @@ struct ConversionSettingsView: View {
                 Toggle("確定後の次の語を予測", isOn: conversion.postCompositionPrediction)
                 Toggle("入力ミスを補正", isOn: conversion.typoCorrection)
                 Toggle("絵文字を候補に表示", isOn: conversion.emojiCandidates)
-                Toggle("かな入力の空白を全角にする", isOn: conversion.fullWidthSpace)
             } footer: {
                 Text("変換はすべて端末内で行われ、入力内容が外部に送信されることはありません。変換エンジンには AzooKeyKanaKanjiConverter を使用しています。")
             }

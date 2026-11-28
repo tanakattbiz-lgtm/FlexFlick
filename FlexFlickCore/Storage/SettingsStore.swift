@@ -101,10 +101,28 @@ public enum SettingsCodec {
 }
 
 extension AppSettings {
-    /// 古いスキーマからの移行（現在はバージョン1のみ）
+    /// 古いスキーマからの移行
     mutating func migrate() {
         if schemaVersion < 1 {
             schemaVersion = 1
+        }
+        if schemaVersion < 2 {
+            // v2：空白キーはタップで半角、左フリックで全角にした。
+            // 旧標準の割り当て（左=カーソル左移動）のままのキーだけを書き換え、ユーザーが変えたものは残す。
+            for profileIndex in profiles.indices {
+                for (state, var configuration) in profiles[profileIndex].states {
+                    for mode in KeyboardMode.editable {
+                        for keyIndex in configuration.layouts[mode].keys.indices {
+                            let actions = configuration.layouts[mode].keys[keyIndex].actions
+                            if actions.tap == .space, actions.left == .cursorLeft {
+                                configuration.layouts[mode].keys[keyIndex].actions.left = .fullWidthSpace
+                            }
+                        }
+                    }
+                    profiles[profileIndex].states[state] = configuration
+                }
+            }
+            schemaVersion = 2
         }
     }
 }

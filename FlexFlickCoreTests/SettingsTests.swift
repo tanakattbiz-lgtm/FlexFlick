@@ -44,6 +44,23 @@ struct SettingsTests {
         #expect(decoded == settings)
     }
 
+    @Test func migrationMovesFullWidthSpaceToSpaceKeyLeftFlick() throws {
+        var settings = AppSettings()
+        // v1 の標準配置（空白キーの左フリック=カーソル左移動）を再現する
+        var profile = settings.profiles[0]
+        var configuration = profile.configuration(for: .closedPortrait)
+        let index = try #require(configuration.layouts.kana.keys.firstIndex { $0.actions.tap == .space })
+        configuration.layouts.kana.keys[index].actions.left = .cursorLeft
+        profile.setConfiguration(configuration, for: .closedPortrait)
+        settings.updateProfile(profile)
+        settings.schemaVersion = 1
+
+        let decoded = try #require(SettingsCodec.decode(try SettingsCodec.encode(settings)))
+        let migrated = decoded.profiles[0].configuration(for: .closedPortrait).layouts.kana.keys[index]
+        #expect(migrated.actions.left == .fullWidthSpace)
+        #expect(decoded.schemaVersion == AppSettings.currentSchemaVersion)
+    }
+
     @Test func storePersistsAcrossLoads() throws {
         let store = temporaryStore()
         var settings = AppSettings()

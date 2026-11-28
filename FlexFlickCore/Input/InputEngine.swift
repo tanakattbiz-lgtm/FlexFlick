@@ -141,6 +141,8 @@ public final class InputEngine {
             if state.isComposing { commitComposition() }
         case .space:
             space()
+        case .fullWidthSpace:
+            fullWidthSpace()
         case .returnKey:
             returnKey()
         case .modifierCycle:
@@ -217,8 +219,17 @@ public final class InputEngine {
             selectNextCandidate()
             return
         }
-        let fullWidth = state.mode == .kana && conversionSettings.fullWidthSpace
-        document.insertText(fullWidth ? "\u{3000}" : " ")
+        insertSpace(" ")
+    }
+
+    /// 全角空白は変換中でも候補送りにせず、確定してから入れる
+    private func fullWidthSpace() {
+        if state.isComposing { commitComposition() }
+        insertSpace("\u{3000}")
+    }
+
+    private func insertSpace(_ text: String) {
+        document.insertText(text)
         lastCommit = nil
         clearCandidates()
         publish()

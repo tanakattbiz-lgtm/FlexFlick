@@ -131,8 +131,6 @@ public struct ConversionSettings: Codable, Hashable, Sendable {
     public var emojiCandidates: Bool
     /// 確定後に次の語を予測する
     public var postCompositionPrediction: Bool
-    /// かな入力時の空白を全角にする
-    public var fullWidthSpace: Bool
     /// 学習データのリセット要求（値が変わったらキーボード側で初期化する）
     public var learningResetToken: Int
 
@@ -142,7 +140,6 @@ public struct ConversionSettings: Codable, Hashable, Sendable {
         typoCorrection = false
         emojiCandidates = true
         postCompositionPrediction = true
-        fullWidthSpace = true
         learningResetToken = 0
     }
 
@@ -154,14 +151,13 @@ public struct ConversionSettings: Codable, Hashable, Sendable {
         typoCorrection = c.value(.typoCorrection, default: d.typoCorrection)
         emojiCandidates = c.value(.emojiCandidates, default: d.emojiCandidates)
         postCompositionPrediction = c.value(.postCompositionPrediction, default: d.postCompositionPrediction)
-        fullWidthSpace = c.value(.fullWidthSpace, default: d.fullWidthSpace)
         learningResetToken = c.value(.learningResetToken, default: d.learningResetToken)
     }
 }
 
 /// アプリ全体の設定（App Group で本体アプリとキーボードが共有する）
 public struct AppSettings: Codable, Hashable, Sendable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = 2
 
     public var schemaVersion: Int
     public var profiles: [KeyboardProfile]

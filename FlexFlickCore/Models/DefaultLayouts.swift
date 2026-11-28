@@ -32,8 +32,8 @@ public enum DefaultLayouts {
                 down: .none,
                 longPress: .deleteBackward
             )),
-            // 空白キー：左右フリックでカーソル移動
-            special(4, 1, KeyActions(tap: .space, left: .cursorLeft, right: .cursorRight)),
+            // 空白キー：タップ=半角 / 左=全角 / 右=カーソル右移動
+            special(4, 1, KeyActions(tap: .space, left: .fullWidthSpace, right: .cursorRight)),
             special(4, 2, height: 2, style: .accent, KeyActions(tap: .returnKey)),
         ]
     }

@@ -184,11 +184,25 @@ struct InputEngineTests {
         #expect(document.fullText == "あ1")
     }
 
-    @Test func spaceIsFullWidthInKanaAndHalfWidthInAlphabet() {
+    @Test func spaceIsHalfWidthAndFullWidthSpaceIsFullWidth() {
         engine.perform(.space)
+        engine.perform(.fullWidthSpace)
         engine.setMode(.alphabet)
         engine.perform(.space)
-        #expect(document.fullText == "\u{3000} ")
+        engine.perform(.fullWidthSpace)
+        #expect(document.fullText == " \u{3000} \u{3000}")
+    }
+
+    @Test func fullWidthSpaceCommitsComposition() {
+        engine.perform(.input("あ"))
+        engine.perform(.fullWidthSpace)
+        #expect(document.fullText == "あ\u{3000}")
+        #expect(!engine.state.isComposing)
+    }
+
+    @Test func spaceKeyLeftFlickIsFullWidthSpace() {
+        let spaceKey = DefaultLayouts.kana().keys.first { $0.actions.tap == .space }
+        #expect(spaceKey?.actions.left == .fullWidthSpace)
     }
 
     @Test func cursorMovementDoesNotSplitEmoji() {
