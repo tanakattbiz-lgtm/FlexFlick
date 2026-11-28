@@ -130,13 +130,11 @@ public final class KeyboardController {
 
     public func render() {
         let profile = currentProfile
-        let isManual = settings.profileLocked || manualStateOverride != nil || !settings.detection.autoDetect
         let model = KeyboardRenderModel(
             configuration: profile.configuration(for: currentState),
             engineState: engine.state,
             systemIsDark: systemIsDark,
-            needsInputModeSwitchKey: needsInputModeSwitchKey,
-            toolbar: ToolbarInfo(profileName: profile.name, stateName: currentState.displayName, isManual: isManual)
+            needsInputModeSwitchKey: needsInputModeSwitchKey
         )
         view.update(model)
         view.updateQuickMenu(quickMenuModel())
@@ -170,7 +168,6 @@ public final class KeyboardController {
             guard let self else { return }
             switch action {
             case .quickMenu: self.handle(.showQuickMenu)
-            case .nextProfile: self.handle(.nextProfile)
             case .phrases: self.handle(.showPhrases)
             case .dismiss:
                 self.engine.finishComposition()

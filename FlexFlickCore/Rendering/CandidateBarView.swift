@@ -1,26 +1,12 @@
 import UIKit
 
-/// 候補がないときに表示するツールバーの情報
-public struct ToolbarInfo: Equatable {
-    public var profileName: String
-    public var stateName: String
-    public var isManual: Bool
-
-    public init(profileName: String, stateName: String, isManual: Bool) {
-        self.profileName = profileName
-        self.stateName = stateName
-        self.isManual = isManual
-    }
-}
-
 public enum ToolbarAction {
     case quickMenu
-    case nextProfile
     case phrases
     case dismiss
 }
 
-/// 変換候補欄。候補がない場合はプロファイル切り替えなどのツールバーを表示する。
+/// 変換候補欄。候補がない場合は 設定・カーソル移動・定型文・閉じる のツールバーを表示する。
 final class CandidateBarView: UIView {
     var onSelect: ((Int) -> Void)?
     var onExpand: (() -> Void)?
@@ -29,7 +15,8 @@ final class CandidateBarView: UIView {
     private let scrollView = UIScrollView()
     private let expandButton = UIButton(type: .system)
     private let toolbar = UIStackView()
-    private let profileButton = UIButton(type: .system)
+    /// カーソル移動の帯を表示しないときに、ボタンを両端に寄せるための余白
+    private let spacer = UIView()
     /// ツールバーに置くカーソル移動領域（空いた幅いっぱいに広がる）
     let cursorPad = CursorPadView()
     private var cursorPadHeight: NSLayoutConstraint?
@@ -55,12 +42,8 @@ final class CandidateBarView: UIView {
         toolbar.alignment = .center
         toolbar.spacing = 4
         addSubview(toolbar)
-        profileButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
-        profileButton.titleLabel?.lineBreakMode = .byTruncatingTail
-        profileButton.addAction(UIAction { [weak self] _ in self?.onToolbar?(.nextProfile) }, for: .touchUpInside)
-        profileButton.accessibilityHint = "タップで次のプロファイルに切り替え"
-        profileButton.setContentHuggingPriority(.required, for: .horizontal)
-        profileButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // 表示するのは 設定・カーソル移動・定型文・閉じる だけにする（プロファイル名や端末状態は出さない）
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         // キーボードの位置を切り替えるボタンは誤操作で設定が変わるため置かず、その場所をカーソル移動に使う
         cursorPad.setContentHuggingPriority(.defaultLow, for: .horizontal)
         cursorPad.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
@@ -70,8 +53,8 @@ final class CandidateBarView: UIView {
         cursorPad.widthAnchor.constraint(greaterThanOrEqualToConstant: 60).isActive = true
 
         toolbar.addArrangedSubview(makeButton("slider.horizontal.3", .quickMenu, "クイックメニュー"))
-        toolbar.addArrangedSubview(profileButton)
         toolbar.addArrangedSubview(cursorPad)
+        toolbar.addArrangedSubview(spacer)
         toolbar.addArrangedSubview(makeButton("text.bubble", .phrases, "定型文"))
         toolbar.addArrangedSubview(makeButton("keyboard.chevron.compact.down", .dismiss, "キーボードを閉じる"))
     }
@@ -98,7 +81,7 @@ final class CandidateBarView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(candidates: [ConversionCandidate], selectedIndex: Int?, toolbar info: ToolbarInfo, cursorPad padSettings: CursorPadSettings, theme: KeyboardTheme) {
+    func update(candidates: [ConversionCandidate], selectedIndex: Int?, cursorPad padSettings: CursorPadSettings, theme: KeyboardTheme) {
         let themeChanged = self.theme?.isDark != theme.isDark || self.theme?.design != theme.design
         self.theme = theme
         backgroundColor = theme.candidateBackground
@@ -106,12 +89,8 @@ final class CandidateBarView: UIView {
         toolbar.arrangedSubviews.forEach { if $0 !== cursorPad { $0.tintColor = theme.text } }
         cursorPadSettings = padSettings
         cursorPad.isHidden = !(padSettings.enabled && padSettings.position == .toolbar)
-        // 帯を隠したときも、ボタンが端に寄るよう空いた幅を埋める
-        profileButton.contentHorizontalAlignment = cursorPad.isHidden ? .center : .leading
+        spacer.isHidden = !cursorPad.isHidden
         cursorPad.configure(theme: theme, settings: padSettings)
-        let manualMark = info.isManual ? " 🔒" : ""
-        profileButton.setTitle("\(info.profileName)・\(info.stateName)\(manualMark)", for: .normal)
-        profileButton.setTitleColor(theme.text, for: .normal)
 
         let showToolbar = candidates.isEmpty
         toolbar.isHidden = !showToolbar

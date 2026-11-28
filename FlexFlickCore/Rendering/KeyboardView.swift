@@ -6,14 +6,12 @@ public struct KeyboardRenderModel {
     public var engineState: EngineState
     public var systemIsDark: Bool
     public var needsInputModeSwitchKey: Bool
-    public var toolbar: ToolbarInfo
 
-    public init(configuration: StateConfiguration, engineState: EngineState, systemIsDark: Bool, needsInputModeSwitchKey: Bool, toolbar: ToolbarInfo) {
+    public init(configuration: StateConfiguration, engineState: EngineState, systemIsDark: Bool, needsInputModeSwitchKey: Bool) {
         self.configuration = configuration
         self.engineState = engineState
         self.systemIsDark = systemIsDark
         self.needsInputModeSwitchKey = needsInputModeSwitchKey
-        self.toolbar = toolbar
     }
 }
 
@@ -176,7 +174,6 @@ public final class KeyboardView: UIView {
         candidateBar.update(
             candidates: Array(model.engineState.candidates.prefix(model.configuration.design.candidateMaxCount)),
             selectedIndex: model.engineState.selectedCandidateIndex,
-            toolbar: model.toolbar,
             cursorPad: model.configuration.cursorPad,
             theme: theme
         )
