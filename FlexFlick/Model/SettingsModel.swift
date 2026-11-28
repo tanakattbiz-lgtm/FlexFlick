@@ -167,7 +167,7 @@ final class SettingsModel {
     // MARK: - リセット
 
     func resetEditingLayout() {
-        editingLayout = DefaultLayouts.layout(for: editingMode)
+        editingLayout = editingConfiguration.layouts.defaultLayout(for: editingMode)
     }
 
     func resetEditingDesign() {

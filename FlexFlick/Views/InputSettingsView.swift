@@ -31,6 +31,18 @@ struct InputSettingsView: View {
                 ValueSlider(title: "表示までの時間", value: flick.guideDelay, range: 0...1.5, step: 0.01, unit: "秒", format: "%.2f")
             }
 
+            Section {
+                Picker("英字の配列", selection: model.binding(\.layouts.alphabetStyle)) {
+                    ForEach(AlphabetLayoutStyle.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Button("この配列をすべての端末状態に適用") { applyAlphabetStyleToAllStates() }
+            } header: {
+                Text("英字入力")
+            } footer: {
+                Text("PC配列ではシフトキーで次の1文字が大文字になり、2回続けて押すと大文字に固定されます。配列を切り替えても、それぞれのキー配置の編集内容は残ります。")
+            }
+
             Section("削除・キー操作") {
                 NavigationLink("カーソル移動") { CursorPadSettingsView() }
                 NavigationLink("削除キーの設定") { DeleteSettingsView() }
@@ -44,6 +56,17 @@ struct InputSettingsView: View {
             }
         }
         .navigationTitle("入力・操作")
+    }
+
+    private func applyAlphabetStyleToAllStates() {
+        let style = model.editingConfiguration.layouts.alphabetStyle
+        var profile = model.editingProfile
+        for state in DeviceState.allCases {
+            var configuration = profile.configuration(for: state)
+            configuration.layouts.alphabetStyle = style
+            profile.setConfiguration(configuration, for: state)
+        }
+        model.editingProfile = profile
     }
 }
 

@@ -88,6 +88,8 @@ public enum KeyAction: Hashable, Sendable {
     case handakuten
     case smallKana
     case toggleCase
+    /// 次の1文字を大文字にする（2回続けて押すと大文字固定）
+    case shift
     /// キーボード切り替えが必要な環境では地球儀、不要なら絵文字
     case globeOrEmoji
     case nextKeyboard
@@ -102,7 +104,7 @@ extension KeyAction {
         case none, input, deleteBackward, deleteSentence, deleteLine, deleteWord, deleteCount
         case undoDelete, undo, cursorLeft, cursorRight, switchMode, cycleMode, nextProfile
         case cycleAlignment, setAlignment, convert, confirm, space, fullWidthSpace, returnKey
-        case modifierCycle, dakuten, handakuten, smallKana, toggleCase
+        case modifierCycle, dakuten, handakuten, smallKana, toggleCase, shift
         case globeOrEmoji, nextKeyboard, dismissKeyboard, phraseList, quickMenu
 
         public var id: String { rawValue }
@@ -135,6 +137,7 @@ extension KeyAction {
             case .handakuten: "半濁点"
             case .smallKana: "小文字"
             case .toggleCase: "大文字/小文字"
+            case .shift: "シフト（次を大文字）"
             case .globeOrEmoji: "絵文字/キーボード切替"
             case .nextKeyboard: "次のキーボード"
             case .dismissKeyboard: "キーボードを閉じる"
@@ -172,6 +175,7 @@ extension KeyAction {
         case .handakuten: .handakuten
         case .smallKana: .smallKana
         case .toggleCase: .toggleCase
+        case .shift: .shift
         case .globeOrEmoji: .globeOrEmoji
         case .nextKeyboard: .nextKeyboard
         case .dismissKeyboard: .dismissKeyboard
@@ -209,6 +213,7 @@ extension KeyAction {
         case .handakuten: self = .handakuten
         case .smallKana: self = .smallKana
         case .toggleCase: self = .toggleCase
+        case .shift: self = .shift
         case .globeOrEmoji: self = .globeOrEmoji
         case .nextKeyboard: self = .nextKeyboard
         case .dismissKeyboard: self = .dismissKeyboard
@@ -268,6 +273,7 @@ extension KeyAction {
         case .handakuten: "゜"
         case .smallKana: "小"
         case .toggleCase: "a/A"
+        case .shift: "⇧"
         case .globeOrEmoji: "😀"
         case .nextKeyboard: "🌐"
         case .dismissKeyboard: "⌄"
@@ -283,6 +289,7 @@ extension KeyAction {
         case .cursorLeft: "arrow.left"
         case .cursorRight: "arrow.right"
         case .undo: "arrow.uturn.backward"
+        case .shift: "shift"
         case .nextKeyboard: "globe"
         case .dismissKeyboard: "keyboard.chevron.compact.down"
         case .globeOrEmoji: "face.smiling"

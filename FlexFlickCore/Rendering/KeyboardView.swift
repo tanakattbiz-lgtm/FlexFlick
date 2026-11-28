@@ -211,7 +211,7 @@ public final class KeyboardView: UIView {
         guard let model else { return DefaultLayouts.kana() }
         let mode = model.engineState.mode
         let layout = model.configuration.layouts[mode]
-        return layout.containsRequiredActions(for: mode) ? layout : DefaultLayouts.layout(for: mode)
+        return layout.containsRequiredActions(for: mode) ? layout : model.configuration.layouts.defaultLayout(for: mode)
     }
 
     private func reloadKeys() {
@@ -252,7 +252,12 @@ public final class KeyboardView: UIView {
             case .globeOrEmoji:
                 symbol = model.needsInputModeSwitchKey ? "globe" : "face.smiling"
             case .input(let text):
-                title = text
+                let state = model.engineState
+                let upper = state.mode == .alphabet && (state.isUppercaseNext || state.isCapsLock) && text.count == 1
+                title = upper ? text.uppercased() : text
+            case .shift:
+                let state = model.engineState
+                symbol = state.isCapsLock ? "capslock.fill" : (state.isUppercaseNext ? "shift.fill" : "shift")
             default:
                 symbol = key.actions.tap.defaultSymbolName
                 if symbol == nil { title = key.actions.tap.shortLabel }

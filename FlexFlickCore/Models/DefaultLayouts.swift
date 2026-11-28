@@ -78,6 +78,34 @@ public enum DefaultLayouts {
         return KeyLayout(columns: 5, rows: 4, keys: keys)
     }
 
+    /// PC と同じ QWERTY 配列（10列 × 4行）。シフトで大文字、2回続けて押すと大文字固定
+    public static func qwerty() -> KeyLayout {
+        func letters(_ row: String, y: Double, x: Double) -> [KeyDefinition] {
+            row.enumerated().map { index, letter in
+                KeyDefinition(x: x + Double(index), y: y, style: .normal, actions: KeyActions(tap: .input(String(letter))))
+            }
+        }
+        var keys = letters("qwertyuiop", y: 0, x: 0)
+        keys += letters("asdfghjkl", y: 1, x: 0.5)
+        keys.append(special(0, 2, width: 1.5, KeyActions(tap: .shift)))
+        keys += letters("zxcvbnm", y: 2, x: 1.5)
+        keys.append(special(8.5, 2, width: 1.5, icon: "delete.left", KeyActions(
+            tap: .deleteBackward,
+            left: .deleteWord,
+            right: .undoDelete,
+            longPress: .deleteBackward
+        )))
+        keys += [
+            special(0, 3, width: 1.25, label: "☆123", KeyActions(tap: .switchMode(.number), up: .switchMode(.kana))),
+            special(1.25, 3, width: 1.25, label: "あいう", KeyActions(tap: .switchMode(.kana))),
+            special(2.5, 3, width: 1.25, KeyActions(tap: .globeOrEmoji, up: .quickMenu, longPress: .nextKeyboard)),
+            // 空白キー：タップ=半角 / 左=全角 / 右=カーソル右移動
+            special(3.75, 3, width: 4, style: .normal, KeyActions(tap: .space, left: .fullWidthSpace, right: .cursorRight)),
+            special(7.75, 3, width: 2.25, style: .accent, KeyActions(tap: .returnKey)),
+        ]
+        return KeyLayout(columns: 10, rows: 4, horizontalSpacing: 4, verticalSpacing: 8, keys: keys)
+    }
+
     public static func number() -> KeyLayout {
         var keys = functionKeys(modeKey: special(0, 2, KeyActions(tap: .switchMode(.kana), up: .switchMode(.alphabet))))
         keys += [

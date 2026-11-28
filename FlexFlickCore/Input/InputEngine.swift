@@ -31,6 +31,8 @@ public struct EngineState: Equatable, Sendable {
     public var returnLabel = "改行"
     public var spaceLabel = "空白"
     public var isUppercaseNext = false
+    /// 英字の大文字固定（シフトを2回続けて押したとき）
+    public var isCapsLock = false
 }
 
 /// フリック入力・日本語変換・削除の処理本体。
@@ -55,6 +57,7 @@ public final class InputEngine {
     private var cursor = 0
     private var deleteUndo = DeleteUndoBuffer()
     private var lastDeleteWasSingle = false
+    private var lastShiftTime: TimeInterval = 0
     /// 変換の取り消し用：直前に確定した文字列とその読み
     private var lastCommit: (text: String, reading: String, documentID: UUID?)?
 
@@ -71,6 +74,9 @@ public final class InputEngine {
             commitComposition()
         }
         state.mode = mode
+        // モードを切り替えたらシフトは解除する
+        state.isUppercaseNext = false
+        state.isCapsLock = false
         refreshLabels()
         publish()
     }
@@ -155,6 +161,8 @@ public final class InputEngine {
             transformLastCharacter(KanaTransform.toggleSmall)
         case .toggleCase:
             transformLastCharacter(KanaTransform.toggleCase)
+        case .shift:
+            shift()
         case .globeOrEmoji:
             setMode(.emoji)
         case .nextKeyboard:
@@ -196,6 +204,12 @@ public final class InputEngine {
 
     private func input(_ text: String) {
         guard !text.isEmpty else { return }
+        var text = text
+        if state.mode == .alphabet, state.isUppercaseNext || state.isCapsLock, Self.isLowercaseLetter(text) {
+            text = text.uppercased()
+            // 大文字固定でなければ1文字で解除する（標準キーボードと同じ）
+            if !state.isCapsLock { state.isUppercaseNext = false }
+        }
         if state.mode == .kana, text != "\n" {
             if state.selectedCandidateIndex != nil {
                 // 候補を選択中に次の文字を入力した場合は、選択中の候補を確定してから続ける
@@ -211,6 +225,25 @@ public final class InputEngine {
         document.insertText(text)
         lastCommit = nil
         clearCandidates()
+        publish()
+    }
+
+    private static func isLowercaseLetter(_ text: String) -> Bool {
+        text.count == 1 && text.lowercased() == text && text.uppercased() != text
+    }
+
+    /// シフト：1回で次の1文字だけ大文字、素早く2回で大文字固定、固定中に押すと解除
+    private func shift() {
+        let now = ProcessInfo.processInfo.systemUptime
+        if state.isCapsLock {
+            state.isCapsLock = false
+            state.isUppercaseNext = false
+        } else if state.isUppercaseNext, now - lastShiftTime < 0.4 {
+            state.isCapsLock = true
+        } else {
+            state.isUppercaseNext.toggle()
+        }
+        lastShiftTime = now
         publish()
     }
 

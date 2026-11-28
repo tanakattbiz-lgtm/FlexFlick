@@ -181,15 +181,42 @@ public struct KeyLayout: Codable, Hashable, Sendable {
     }
 }
 
+/// 英字入力の配列
+public enum AlphabetLayoutStyle: String, Codable, CaseIterable, Sendable {
+    /// 12キーのフリック入力
+    case flick
+    /// PC と同じ QWERTY 配列
+    case qwerty
+
+    public var displayName: String {
+        switch self {
+        case .flick: "フリック"
+        case .qwerty: "PC配列"
+        }
+    }
+}
+
 /// モードごとのキー配置一式
 public struct KeyLayoutSet: Codable, Hashable, Sendable {
     public var kana: KeyLayout
+    /// 英字のフリック配列
     public var alphabet: KeyLayout
+    /// 英字の PC 配列（切り替えてもフリック配列の編集内容は残す）
+    public var qwerty: KeyLayout
+    public var alphabetStyle: AlphabetLayoutStyle
     public var number: KeyLayout
 
-    public init(kana: KeyLayout, alphabet: KeyLayout, number: KeyLayout) {
+    public init(
+        kana: KeyLayout,
+        alphabet: KeyLayout,
+        number: KeyLayout,
+        qwerty: KeyLayout = DefaultLayouts.qwerty(),
+        alphabetStyle: AlphabetLayoutStyle = .flick
+    ) {
         self.kana = kana
         self.alphabet = alphabet
+        self.qwerty = qwerty
+        self.alphabetStyle = alphabetStyle
         self.number = number
     }
 
@@ -197,21 +224,29 @@ public struct KeyLayoutSet: Codable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         kana = c.value(.kana, default: DefaultLayouts.kana())
         alphabet = c.value(.alphabet, default: DefaultLayouts.alphabet())
+        qwerty = c.value(.qwerty, default: DefaultLayouts.qwerty())
+        alphabetStyle = c.value(.alphabetStyle, default: .flick)
         number = c.value(.number, default: DefaultLayouts.number())
+    }
+
+    /// そのモードで今使っている配列の標準レイアウト（リセットや必須キー欠落時の代替に使う）
+    public func defaultLayout(for mode: KeyboardMode) -> KeyLayout {
+        mode == .alphabet && alphabetStyle == .qwerty ? DefaultLayouts.qwerty() : DefaultLayouts.layout(for: mode)
     }
 
     public subscript(mode: KeyboardMode) -> KeyLayout {
         get {
             switch mode {
             case .kana, .emoji: kana
-            case .alphabet: alphabet
+            case .alphabet: alphabetStyle == .qwerty ? qwerty : alphabet
             case .number: number
             }
         }
         set {
             switch mode {
             case .kana, .emoji: kana = newValue
-            case .alphabet: alphabet = newValue
+            case .alphabet:
+                if alphabetStyle == .qwerty { qwerty = newValue } else { alphabet = newValue }
             case .number: number = newValue
             }
         }
@@ -224,6 +259,7 @@ public struct KeyLayoutSet: Codable, Hashable, Sendable {
     public mutating func sanitize() {
         kana.sanitize()
         alphabet.sanitize()
+        qwerty.sanitize()
         number.sanitize()
     }
 }
