@@ -16,7 +16,6 @@ public struct ToolbarInfo: Equatable {
 public enum ToolbarAction {
     case quickMenu
     case nextProfile
-    case cycleAlignment
     case phrases
     case dismiss
 }
@@ -31,6 +30,10 @@ final class CandidateBarView: UIView {
     private let expandButton = UIButton(type: .system)
     private let toolbar = UIStackView()
     private let profileButton = UIButton(type: .system)
+    /// ツールバーに置くカーソル移動領域（空いた幅いっぱいに広がる）
+    let cursorPad = CursorPadView()
+    private var cursorPadHeight: NSLayoutConstraint?
+    private var cursorPadSettings = CursorPadSettings()
     private var candidateButtons: [UIButton] = []
     private var candidates: [ConversionCandidate] = []
     private var selectedIndex: Int?
@@ -48,28 +51,46 @@ final class CandidateBarView: UIView {
         addSubview(expandButton)
 
         toolbar.axis = .horizontal
-        toolbar.distribution = .equalSpacing
+        toolbar.distribution = .fill
         toolbar.alignment = .center
+        toolbar.spacing = 4
         addSubview(toolbar)
-        let items: [(String, ToolbarAction, String)] = [
-            ("slider.horizontal.3", .quickMenu, "クイックメニュー"),
-            ("arrow.left.and.right", .cycleAlignment, "位置を切り替え"),
-            ("text.bubble", .phrases, "定型文"),
-            ("keyboard.chevron.compact.down", .dismiss, "キーボードを閉じる"),
-        ]
         profileButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
+        profileButton.titleLabel?.lineBreakMode = .byTruncatingTail
         profileButton.addAction(UIAction { [weak self] _ in self?.onToolbar?(.nextProfile) }, for: .touchUpInside)
         profileButton.accessibilityHint = "タップで次のプロファイルに切り替え"
-        for (index, item) in items.enumerated() {
-            let button = UIButton(type: .system)
-            button.setImage(UIImage(systemName: item.0), for: .normal)
-            button.accessibilityLabel = item.2
-            let action = item.1
-            button.addAction(UIAction { [weak self] _ in self?.onToolbar?(action) }, for: .touchUpInside)
-            button.widthAnchor.constraint(equalToConstant: 40).isActive = true
-            toolbar.addArrangedSubview(button)
-            if index == 0 { toolbar.addArrangedSubview(profileButton) }
-        }
+        profileButton.setContentHuggingPriority(.required, for: .horizontal)
+        profileButton.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // キーボードの位置を切り替えるボタンは誤操作で設定が変わるため置かず、その場所をカーソル移動に使う
+        cursorPad.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        cursorPad.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        let height = cursorPad.heightAnchor.constraint(equalToConstant: 30)
+        height.isActive = true
+        cursorPadHeight = height
+        cursorPad.widthAnchor.constraint(greaterThanOrEqualToConstant: 60).isActive = true
+
+        toolbar.addArrangedSubview(makeButton("slider.horizontal.3", .quickMenu, "クイックメニュー"))
+        toolbar.addArrangedSubview(profileButton)
+        toolbar.addArrangedSubview(cursorPad)
+        toolbar.addArrangedSubview(makeButton("text.bubble", .phrases, "定型文"))
+        toolbar.addArrangedSubview(makeButton("keyboard.chevron.compact.down", .dismiss, "キーボードを閉じる"))
+    }
+
+    private func makeButton(_ symbol: String, _ action: ToolbarAction, _ label: String) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setImage(UIImage(systemName: symbol), for: .normal)
+        button.accessibilityLabel = label
+        button.addAction(UIAction { [weak self] _ in self?.onToolbar?(action) }, for: .touchUpInside)
+        button.widthAnchor.constraint(equalToConstant: 40).isActive = true
+        return button
+    }
+
+    /// ツールバーのカーソル移動領域（表示中のときだけ）を指定ビューの座標で返す
+    func toolbarCursorPadRect(in view: UIView) -> CGRect? {
+        guard !isHidden, !toolbar.isHidden, !cursorPad.isHidden, cursorPad.bounds.width > 0 else { return nil }
+        // 帯の高さが低くても触りやすいよう、ツールバーの高さいっぱいを操作範囲にする
+        let rect = cursorPad.convert(cursorPad.bounds, to: self)
+        return convert(CGRect(x: rect.minX, y: 0, width: rect.width, height: bounds.height), to: view)
     }
 
     @available(*, unavailable)
@@ -77,12 +98,17 @@ final class CandidateBarView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(candidates: [ConversionCandidate], selectedIndex: Int?, toolbar info: ToolbarInfo, theme: KeyboardTheme) {
+    func update(candidates: [ConversionCandidate], selectedIndex: Int?, toolbar info: ToolbarInfo, cursorPad padSettings: CursorPadSettings, theme: KeyboardTheme) {
         let themeChanged = self.theme?.isDark != theme.isDark || self.theme?.design != theme.design
         self.theme = theme
         backgroundColor = theme.candidateBackground
         expandButton.tintColor = theme.text
-        toolbar.arrangedSubviews.forEach { $0.tintColor = theme.text }
+        toolbar.arrangedSubviews.forEach { if $0 !== cursorPad { $0.tintColor = theme.text } }
+        cursorPadSettings = padSettings
+        cursorPad.isHidden = !(padSettings.enabled && padSettings.position == .toolbar)
+        // 帯を隠したときも、ボタンが端に寄るよう空いた幅を埋める
+        profileButton.contentHorizontalAlignment = cursorPad.isHidden ? .center : .leading
+        cursorPad.configure(theme: theme, settings: padSettings)
         let manualMark = info.isManual ? " 🔒" : ""
         profileButton.setTitle("\(info.profileName)・\(info.stateName)\(manualMark)", for: .normal)
         profileButton.setTitleColor(theme.text, for: .normal)
@@ -138,6 +164,8 @@ final class CandidateBarView: UIView {
         expandButton.frame = CGRect(x: bounds.width - expandWidth, y: 0, width: expandWidth, height: bounds.height)
         scrollView.frame = CGRect(x: 0, y: 0, width: bounds.width - expandWidth, height: bounds.height)
         toolbar.frame = bounds.insetBy(dx: 6, dy: 0)
+        cursorPadHeight?.constant = max(16, min(32, bounds.height - 10))
+        if let theme { cursorPad.configure(theme: theme, settings: cursorPadSettings) }
         guard let theme else { return }
         var x: CGFloat = 4
         let spacing = CGFloat(theme.design.candidateSpacing)

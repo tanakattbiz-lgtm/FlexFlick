@@ -100,10 +100,37 @@ struct CursorPadGeometryTests {
         var frame = KeyboardFrame()
         frame.height = 140
         var pad = CursorPadSettings()
+        pad.position = .bottom
         pad.size = 80
         let geometry = LayoutEngine.geometry(for: frame, cursorPad: pad, containerWidth: 400)
         let padRect = try #require(geometry.cursorPadRect)
         #expect(padRect.height < geometry.keysRect.height)
+    }
+
+    @Test func toolbarPadIsDefaultAndKeepsKeyArea() {
+        let pad = CursorPadSettings()
+        #expect(pad.enabled && pad.position == .toolbar)
+        let geometry = LayoutEngine.geometry(for: KeyboardFrame(), cursorPad: pad, containerWidth: 400)
+        #expect(geometry.cursorPadRect == nil)
+        #expect(geometry.keysRect == LayoutEngine.geometry(for: KeyboardFrame(), containerWidth: 400).keysRect)
+    }
+
+    @Test func migrationMovesUntouchedBottomPadToToolbar() throws {
+        var settings = AppSettings()
+        var profile = settings.profiles[0]
+        var untouched = profile.configuration(for: .closedPortrait)
+        untouched.cursorPad.position = .bottom
+        profile.setConfiguration(untouched, for: .closedPortrait)
+        var customized = profile.configuration(for: .openPortrait)
+        customized.cursorPad.position = .bottom
+        customized.cursorPad.size = 40
+        profile.setConfiguration(customized, for: .openPortrait)
+        settings.updateProfile(profile)
+        settings.schemaVersion = 2
+
+        let decoded = try #require(SettingsCodec.decode(try SettingsCodec.encode(settings)))
+        #expect(decoded.profiles[0].configuration(for: .closedPortrait).cursorPad.position == .toolbar)
+        #expect(decoded.profiles[0].configuration(for: .openPortrait).cursorPad.position == .bottom)
     }
 
     @Test func settingsAreIndependentPerState() throws {

@@ -81,7 +81,7 @@ struct CursorPadSettingsView: View {
             Section {
                 Toggle("カーソル移動領域を使う", isOn: pad.enabled)
             } footer: {
-                Text("キーボードの一辺に置いた帯の上を左右にスワイプすると、指を離さずに続けてカーソルを動かせます。帯の上では文字は入力されません。")
+                Text("帯の上を左右にスワイプすると、指を離さずに続けてカーソルを動かせます。帯の上では文字は入力されません。")
             }
 
             if pad.wrappedValue.enabled {
@@ -98,16 +98,22 @@ struct CursorPadSettingsView: View {
                         ForEach(CursorPadPosition.allCases, id: \.self) { Text($0.displayName).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    ValueSlider(
-                        title: pad.wrappedValue.position.isVertical ? "領域の幅" : "領域の高さ",
-                        value: pad.size,
-                        range: CursorPadSettings.sizeRange,
-                        unit: "pt"
-                    )
+                    if pad.wrappedValue.position != .toolbar {
+                        ValueSlider(
+                            title: pad.wrappedValue.position.isVertical ? "領域の幅" : "領域の高さ",
+                            value: pad.size,
+                            range: CursorPadSettings.sizeRange,
+                            unit: "pt"
+                        )
+                    }
                 } header: {
                     Text("領域")
                 } footer: {
-                    Text("領域の分だけキーが小さくなります。キーが小さくなりすぎないよう、太さはキー領域の4割までに抑えます。")
+                    if pad.wrappedValue.position == .toolbar {
+                        Text("候補欄のツールバーの空いた幅に表示します。キーは小さくなりませんが、変換候補や予測候補が出ている間は表示されません。")
+                    } else {
+                        Text("領域の分だけキーが小さくなります。キーが小さくなりすぎないよう、太さはキー領域の4割までに抑えます。")
+                    }
                 }
 
                 Section {

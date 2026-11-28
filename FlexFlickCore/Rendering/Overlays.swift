@@ -265,8 +265,6 @@ final class QuickMenuView: UIView {
         stack.addArrangedSubview(header("端末状態（現在: \(model.currentState.displayName)）"))
         stack.addArrangedSubview(chips([("自動判定", model.manualState == nil, .selectState(nil))]
             + model.states.map { ($0.displayName, $0 == model.manualState, .selectState($0)) }))
-        stack.addArrangedSubview(header("キーボード位置"))
-        stack.addArrangedSubview(chips([KeyboardAlignment.left, .center, .right].map { ($0.displayName, $0 == model.alignment, .setAlignment($0)) }))
         setNeedsLayout()
     }
 

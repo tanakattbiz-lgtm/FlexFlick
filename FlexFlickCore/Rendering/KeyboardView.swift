@@ -28,7 +28,6 @@ public final class KeyboardView: UIView {
     public var onEmojiBack: (() -> Void)?
     public var onPhrase: ((Phrase) -> Void)?
     public var onQuickMenu: ((QuickMenuAction) -> Void)?
-    public var onSideSwitch: (() -> Void)?
     /// 地球儀キーのタッチイベント（UIInputViewController.handleInputModeList に渡す）
     public var onInputModeListEvent: ((UIView, UIEvent) -> Void)?
     public var onDeleteFromPanel: (() -> Void)?
@@ -48,7 +47,6 @@ public final class KeyboardView: UIView {
     private let keysContainer = UIView()
     private let guideView = FlickGuideView()
     private let cursorPad = CursorPadView()
-    private let sideSwitchButton = UIButton(type: .system)
     private let candidateList = CandidateListView()
     private let emojiPanel = EmojiPanelView()
     private let quickMenu = QuickMenuView()
@@ -113,7 +111,6 @@ public final class KeyboardView: UIView {
         addSubview(candidateBar)
         addSubview(keysContainer)
         keysContainer.addSubview(cursorPad)
-        addSubview(sideSwitchButton)
         for view in [candidateList, emojiPanel, quickMenu, phraseList] as [UIView] {
             view.isHidden = true
             addSubview(view)
@@ -121,8 +118,6 @@ public final class KeyboardView: UIView {
         addSubview(guideView)
         guideView.hide()
 
-        sideSwitchButton.addAction(UIAction { [weak self] _ in self?.onSideSwitch?() }, for: .touchUpInside)
-        sideSwitchButton.accessibilityLabel = "キーボードの位置を切り替え"
         candidateBar.onSelect = { [weak self] index in
             self?.onCandidate?(index)
             self?.closeOverlay()
@@ -182,6 +177,7 @@ public final class KeyboardView: UIView {
             candidates: Array(model.engineState.candidates.prefix(model.configuration.design.candidateMaxCount)),
             selectedIndex: model.engineState.selectedCandidateIndex,
             toolbar: model.toolbar,
+            cursorPad: model.configuration.cursorPad,
             theme: theme
         )
         reloadKeys()
@@ -203,7 +199,6 @@ public final class KeyboardView: UIView {
         backgroundColor = theme.background
         keyboardBackground.backgroundColor = .clear
         keyboardBackground.layer.cornerRadius = model.configuration.design.keyboardCornerRadius
-        sideSwitchButton.tintColor = theme.subText
     }
 
     /// 現在のモードで表示するレイアウト（必須キーが欠けていれば標準レイアウトで復旧）
@@ -323,30 +318,8 @@ public final class KeyboardView: UIView {
         candidateList.frame = panelRect
         quickMenu.frame = panelRect
         phraseList.frame = panelRect
-        layoutSideSwitchButton(geometry: geometry, frame: model.configuration.frame)
         reloadKeys()
         layoutCursorPad()
-    }
-
-    private func layoutSideSwitchButton(geometry: KeyboardGeometry, frame: KeyboardFrame) {
-        let leftSpace = geometry.keyboardRect.minX
-        let rightSpace = bounds.width - geometry.keyboardRect.maxX
-        let minimum: CGFloat = 36
-        guard frame.showSideSwitchButton, max(leftSpace, rightSpace) >= minimum, frame.alignment != .center else {
-            sideSwitchButton.isHidden = true
-            return
-        }
-        sideSwitchButton.isHidden = false
-        let onLeft = leftSpace > rightSpace
-        let width = min(60, onLeft ? leftSpace : rightSpace)
-        let configuration = UIImage.SymbolConfiguration(pointSize: 22, weight: .medium)
-        sideSwitchButton.setImage(UIImage(systemName: onLeft ? "chevron.compact.left" : "chevron.compact.right", withConfiguration: configuration), for: .normal)
-        sideSwitchButton.frame = CGRect(
-            x: onLeft ? (leftSpace - width) / 2 : geometry.keyboardRect.maxX + (rightSpace - width) / 2,
-            y: geometry.keysRect.midY - 40,
-            width: width,
-            height: 80
-        )
     }
 
     // MARK: - オーバーレイ
@@ -402,7 +375,7 @@ public final class KeyboardView: UIView {
             for state in activeTouches.values where !state.consumed {
                 finish(state, cancelled: false)
             }
-            if let padRect = geometry.cursorPadRect, padRect.insetBy(dx: -2, dy: -2).contains(point) {
+            if let padRect = geometry.cursorPadRect ?? candidateBar.toolbarCursorPadRect(in: self), padRect.insetBy(dx: -2, dy: -2).contains(point) {
                 beginCursorTouch(touch, at: point, settings: model.configuration.cursorPad)
                 continue
             }
@@ -563,6 +536,7 @@ public final class KeyboardView: UIView {
         cursorTouch = touch
         cursorTracker = CursorPadTracker(settings: settings, start: point, time: touch.timestamp)
         cursorPad.isActive = true
+        candidateBar.cursorPad.isActive = true
         guideView.hide()
         if settings.hapticsEnabled { feedback.prepareCursorTick() }
     }
@@ -587,6 +561,7 @@ public final class KeyboardView: UIView {
         cursorTouch = nil
         cursorTracker = nil
         cursorPad.isActive = false
+        candidateBar.cursorPad.isActive = false
     }
 
     private func releaseInputModeTouch() {

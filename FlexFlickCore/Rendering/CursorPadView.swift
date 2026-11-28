@@ -30,7 +30,6 @@ final class CursorPadView: UIView {
 
     func configure(theme: KeyboardTheme, settings: CursorPadSettings) {
         self.theme = theme
-        layer.cornerRadius = min(theme.design.keyCornerRadius, bounds.height / 2, bounds.width / 2)
         let symbol = settings.verticalEnabled ? "arrow.up.and.down.and.arrow.left.and.right" : "arrow.left.and.right"
         let pointSize = min(15, max(9, min(bounds.width, bounds.height) * 0.5))
         iconView.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: pointSize, weight: .medium))
@@ -40,6 +39,7 @@ final class CursorPadView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         iconView.frame = bounds
+        layer.cornerRadius = min(theme?.design.keyCornerRadius ?? 8, bounds.height / 2, bounds.width / 2)
     }
 
     private func applyColors() {

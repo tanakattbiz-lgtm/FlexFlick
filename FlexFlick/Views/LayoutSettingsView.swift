@@ -107,11 +107,10 @@ struct LayoutSettingsView: View {
                 ValueSlider(title: "下端からの余白（縦位置）", value: frame.marginBottom, range: 0...200, unit: "pt")
                 ValueSlider(title: "左端からの余白", value: frame.marginLeft, range: 0...400, unit: "pt")
                 ValueSlider(title: "右端からの余白", value: frame.marginRight, range: 0...400, unit: "pt")
-                Toggle("空いた側に位置切り替えボタンを表示", isOn: frame.showSideSwitchButton)
             } header: {
                 Text("キーボード位置")
             } footer: {
-                Text("位置は iOS がキーボードに割り当てる表示領域の中で調整されます。")
+                Text("位置は iOS がキーボードに割り当てる表示領域の中で調整されます。誤操作を防ぐため、位置はこの画面でのみ変更できます。")
             }
 
             Section {

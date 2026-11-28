@@ -124,6 +124,18 @@ extension AppSettings {
             }
             schemaVersion = 2
         }
+        if schemaVersion < 3 {
+            // v3：カーソル移動領域の標準の置き場所を、キーの下からツールバーに変えた。
+            // 以前の標準（キーの下・28pt）のままなら新しい標準に移し、ユーザーが変えたものは残す
+            for profileIndex in profiles.indices {
+                for (state, var configuration) in profiles[profileIndex].states
+                where configuration.cursorPad.position == .bottom && configuration.cursorPad.size == 28 {
+                    configuration.cursorPad.position = .toolbar
+                    profiles[profileIndex].states[state] = configuration
+                }
+            }
+            schemaVersion = 3
+        }
     }
 }
 

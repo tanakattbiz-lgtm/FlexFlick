@@ -171,7 +171,6 @@ public final class KeyboardController {
             switch action {
             case .quickMenu: self.handle(.showQuickMenu)
             case .nextProfile: self.handle(.nextProfile)
-            case .cycleAlignment: self.handle(.cycleAlignment)
             case .phrases: self.handle(.showPhrases)
             case .dismiss:
                 self.engine.finishComposition()
@@ -182,7 +181,6 @@ public final class KeyboardController {
         view.onEmojiBack = { [weak self] in self?.engine.setMode(.kana) }
         view.onDeleteFromPanel = { [weak self] in self?.engine.perform(.deleteBackward) }
         view.onPhrase = { [weak self] phrase in self?.engine.insertDirect(phrase.text) }
-        view.onSideSwitch = { [weak self] in self?.handle(.cycleAlignment) }
         view.onCursorMove = { [weak self] movement in
             guard let self else { return }
             self.engine.moveCursor(byLines: movement.lines)

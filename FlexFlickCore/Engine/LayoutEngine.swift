@@ -76,7 +76,8 @@ public enum LayoutEngine {
             height: max(10, height - candidateHeight - frame.paddingTop - frame.paddingBottom)
         )
         var cursorPadRect: CGRect?
-        if let cursorPad, cursorPad.enabled {
+        // ツールバーに置く場合は候補欄の中に表示するので、キー領域は削らない
+        if let cursorPad, cursorPad.enabled, cursorPad.position != .toolbar {
             let split = splitCursorPad(from: keysRect, settings: cursorPad)
             keysRect = split.keys
             cursorPadRect = split.pad
@@ -99,7 +100,7 @@ public enum LayoutEngine {
         let size = min(CGFloat(settings.size), length * 0.4)
         let used = size + gap
         switch settings.position {
-        case .top:
+        case .toolbar, .top:
             return (
                 CGRect(x: rect.minX, y: rect.minY + used, width: rect.width, height: rect.height - used),
                 CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: size)

@@ -78,8 +78,6 @@ public struct KeyboardFrame: Codable, Hashable, Sendable {
     public var paddingBottom: Double
     public var paddingLeft: Double
     public var paddingRight: Double
-    /// 空いた側に片手モードの位置切替ボタンを表示する
-    public var showSideSwitchButton: Bool
 
     public init(
         sizeMode: SizeMode = .fixed,
@@ -98,8 +96,7 @@ public struct KeyboardFrame: Codable, Hashable, Sendable {
         paddingTop: Double = 4,
         paddingBottom: Double = 4,
         paddingLeft: Double = 3,
-        paddingRight: Double = 3,
-        showSideSwitchButton: Bool = true
+        paddingRight: Double = 3
     ) {
         self.sizeMode = sizeMode
         self.width = width
@@ -118,7 +115,6 @@ public struct KeyboardFrame: Codable, Hashable, Sendable {
         self.paddingBottom = paddingBottom
         self.paddingLeft = paddingLeft
         self.paddingRight = paddingRight
-        self.showSideSwitchButton = showSideSwitchButton
     }
 
     public init(from decoder: Decoder) throws {
@@ -141,7 +137,6 @@ public struct KeyboardFrame: Codable, Hashable, Sendable {
         paddingBottom = c.value(.paddingBottom, default: d.paddingBottom)
         paddingLeft = c.value(.paddingLeft, default: d.paddingLeft)
         paddingRight = c.value(.paddingRight, default: d.paddingRight)
-        showSideSwitchButton = c.value(.showSideSwitchButton, default: d.showSideSwitchButton)
     }
 
     public static let widthRange: ClosedRange<Double> = 160...1400
@@ -504,6 +499,8 @@ public struct DeleteSettings: Codable, Hashable, Sendable {
 
 /// カーソル移動領域の配置（キー領域のどの辺に置くか）
 public enum CursorPadPosition: String, Codable, CaseIterable, Sendable {
+    /// 候補欄のツールバー（候補が出ていないときに表示）。キーは小さくならない
+    case toolbar
     case top
     case bottom
     case left
@@ -511,6 +508,7 @@ public enum CursorPadPosition: String, Codable, CaseIterable, Sendable {
 
     public var displayName: String {
         switch self {
+        case .toolbar: "ツールバー"
         case .top: "キーの上"
         case .bottom: "キーの下"
         case .left: "キーの左"
@@ -545,7 +543,7 @@ public struct CursorPadSettings: Codable, Hashable, Sendable {
 
     public init() {
         enabled = true
-        position = .bottom
+        position = .toolbar
         size = 28
         sensitivity = 1
         speed = 1
