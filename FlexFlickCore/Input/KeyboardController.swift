@@ -34,7 +34,13 @@ public final class KeyboardController {
     public var onNextKeyboard: (() -> Void)?
     public var onDismiss: (() -> Void)?
     public var onInputModeListEvent: ((UIView, UIEvent) -> Void)? {
-        didSet { view.onInputModeListEvent = onInputModeListEvent }
+        didSet {
+            view.onInputModeListEvent = { [weak self] source, event in
+                guard let self else { return }
+                self.engine.finishComposition()
+                self.onInputModeListEvent?(source, event)
+            }
+        }
     }
     /// キーボード上で設定が変更された（保存はホストが行う）
     public var onSettingsChanged: ((AppSettings) -> Void)?
@@ -158,6 +164,7 @@ public final class KeyboardController {
         view.onKeyAction = { [weak self] action, _ in
             guard let self else { return }
             if case .globeOrEmoji = action, self.needsInputModeSwitchKey {
+                self.engine.finishComposition()
                 self.onNextKeyboard?()
                 return
             }

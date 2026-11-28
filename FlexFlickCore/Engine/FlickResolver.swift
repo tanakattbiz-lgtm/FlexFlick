@@ -102,9 +102,17 @@ public enum KanaTransform {
     }
 
     public static func toggleCase(_ character: Character) -> Character? {
-        if character.isLowercase { return Character(String(character).uppercased()) }
-        if character.isUppercase { return Character(String(character).lowercased()) }
-        return nil
+        let text: String
+        if character.isLowercase {
+            text = String(character).uppercased()
+        } else if character.isUppercase {
+            text = String(character).lowercased()
+        } else {
+            return nil
+        }
+        // ß → SS のように複数文字になる変換は1文字置換では扱えない。
+        guard text.count == 1 else { return nil }
+        return text.first
     }
 
     // MARK: ひらがな・カタカナ

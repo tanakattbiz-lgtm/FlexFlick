@@ -201,6 +201,78 @@ struct InputEngineTests {
         #expect(engine.state.composingText == String(reading.dropLast()))
     }
 
+    @Test(arguments: [KeyboardMode.alphabet, .number])
+    func spaceIsCommittedWithReadingInOneHostUpdate(mode: KeyboardMode) {
+        engine.setMode(mode)
+        engine.perform(.input("abc123"))
+        engine.perform(.cursorLeft)
+        var updates: [String] = []
+        document.onChange = { updates.append(document.fullText) }
+        engine.perform(.space)
+        #expect(!updates.isEmpty)
+        #expect(updates.allSatisfy { $0 == "abc123 " })
+        #expect(document.committedBefore == "abc123 ")
+        engine.perform(.input("next"))
+        #expect(document.fullText == "abc123 next")
+    }
+
+    @Test func fullWidthSpaceIsCommittedTogetherWithReading() {
+        engine.perform(.input("あいう"))
+        var updates: [String] = []
+        document.onChange = { updates.append(document.fullText) }
+        engine.perform(.fullWidthSpace)
+        #expect(!updates.isEmpty)
+        #expect(updates.allSatisfy { $0 == "あいう\u{3000}" })
+        #expect(!engine.state.isComposing)
+    }
+
+    @Test func selectedPartialCandidateGetsSpaceAfterRemainingReading() {
+        engine.setMode(.alphabet)
+        converter.dictionary["abc"] = [("Ａ", 1)]
+        engine.perform(.input("abc"))
+        engine.perform(.convert)
+        // 原文・全角候補に続く、文節候補まで送る。
+        engine.perform(.convert)
+        engine.perform(.convert)
+        engine.perform(.space)
+        #expect(document.fullText == "Ａbc ")
+        #expect(!engine.state.isComposing)
+    }
+
+    @Test func alphabetSpaceLabelRemainsEnglish() {
+        engine.setMode(.alphabet)
+        #expect(engine.state.spaceLabel == "space")
+        engine.perform(.input("hello"))
+        #expect(engine.state.spaceLabel == "space")
+        engine.perform(.space)
+        #expect(engine.state.spaceLabel == "space")
+    }
+
+    @Test func spaceAfterEditingCompositionIsAppendedAtEnd() {
+        engine.setMode(.alphabet)
+        engine.perform(.input("hello"))
+        engine.perform(.cursorLeft)
+        engine.perform(.cursorLeft)
+        engine.perform(.space)
+        #expect(document.fullText == "hello ")
+        #expect(!document.fullText.contains("\u{3000}"))
+    }
+
+    @Test func switchingKeyboardFinishesCompositionBeforeHostRequest() {
+        engine.setMode(.alphabet)
+        engine.perform(.input("hello"))
+        var composingAtRequest: Bool?
+        engine.onHostRequest = { _ in composingAtRequest = engine.state.isComposing }
+        engine.perform(.nextKeyboard)
+        #expect(composingAtRequest == false)
+        #expect(document.committedBefore == "hello")
+    }
+
+    @Test func caseToggleDoesNotCrashForExpandingCharacter() {
+        #expect(KanaTransform.toggleCase("ß") == nil)
+        #expect(KanaTransform.toggleCase("a") == "A")
+    }
+
     @Test func alphabetSpaceCommitsWordAndInsertsSpace() {
         engine.setMode(.alphabet)
         engine.perform(.input("hello"))

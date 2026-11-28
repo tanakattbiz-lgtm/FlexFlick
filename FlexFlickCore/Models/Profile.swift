@@ -157,7 +157,7 @@ public struct ConversionSettings: Codable, Hashable, Sendable {
 
 /// アプリ全体の設定（App Group で本体アプリとキーボードが共有する）
 public struct AppSettings: Codable, Hashable, Sendable {
-    public static let currentSchemaVersion = 4
+    public static let currentSchemaVersion = 8
 
     public var schemaVersion: Int
     public var profiles: [KeyboardProfile]

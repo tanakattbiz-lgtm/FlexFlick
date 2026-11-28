@@ -167,6 +167,80 @@ extension AppSettings {
             }
             schemaVersion = 4
         }
+        if schemaVersion < 5 {
+            // v5：PC 配列の文字キーに上フリック（数字・記号）を足した。上フリックが未設定のキーだけに入れる
+            for profileIndex in profiles.indices {
+                for (state, var configuration) in profiles[profileIndex].states {
+                    for index in configuration.layouts.qwerty.keys.indices {
+                        var key = configuration.layouts.qwerty.keys[index]
+                        guard case .input(let text) = key.actions.tap, text.count == 1, let letter = text.first,
+                              key.actions.up.isNone, let up = DefaultLayouts.qwertyUpFlicks[letter] else { continue }
+                        key.actions.up = .input(up)
+                        if key.subLabel == nil { key.subLabel = up }
+                        configuration.layouts.qwerty.keys[index] = key
+                    }
+                    profiles[profileIndex].states[state] = configuration
+                }
+            }
+            schemaVersion = 5
+        }
+        if schemaVersion < 6 {
+            // 標準の空白キーを縮めてピリオド専用キーを追加する。カスタム配列は保持する。
+            for profileIndex in profiles.indices {
+                for (state, var configuration) in profiles[profileIndex].states {
+                    var layout = configuration.layouts.qwerty
+                    guard layout.columns == 10, layout.rows == 4,
+                          !layout.keys.contains(where: { $0.actions.tap == .input(".") && !$0.isHidden }),
+                          let spaceIndex = layout.keys.firstIndex(where: {
+                              $0.x == 3.75 && $0.y == 3 && $0.width == 4 && $0.height == 1 &&
+                              $0.actions.tap == .space && !$0.isHidden
+                          }),
+                          !layout.keys.enumerated().contains(where: { index, key in
+                              index != spaceIndex && !key.isHidden &&
+                              key.x < 7.75 && key.x + key.width > 6.75 &&
+                              key.y < 4 && key.y + key.height > 3
+                          }),
+                          let period = DefaultLayouts.qwerty().keys.first(where: { $0.actions.tap == .input(".") })
+                    else { continue }
+                    layout.keys[spaceIndex].width = 3
+                    layout.keys.append(period)
+                    configuration.layouts.qwerty = layout
+                    profiles[profileIndex].states[state] = configuration
+                }
+            }
+            schemaVersion = 6
+        }
+        if schemaVersion < 7 {
+            // PC 配列の旧標準スペースだけ、誤フリックを起こさないタップ専用へ移行する。
+            for profileIndex in profiles.indices {
+                for (state, var configuration) in profiles[profileIndex].states {
+                    for index in configuration.layouts.qwerty.keys.indices {
+                        let actions = configuration.layouts.qwerty.keys[index].actions
+                        if actions == KeyActions(tap: .space, left: .fullWidthSpace, right: .cursorRight) {
+                            configuration.layouts.qwerty.keys[index].actions = KeyActions(tap: .space)
+                        }
+                    }
+                    profiles[profileIndex].states[state] = configuration
+                }
+            }
+            schemaVersion = 7
+        }
+        if schemaVersion < 8 {
+            // PC 配列のピリオドキーの空いている下フリックにスラッシュを追加する。
+            for profileIndex in profiles.indices {
+                for (state, var configuration) in profiles[profileIndex].states {
+                    for index in configuration.layouts.qwerty.keys.indices {
+                        var key = configuration.layouts.qwerty.keys[index]
+                        guard key.actions.tap == .input("."), key.actions.down.isNone else { continue }
+                        key.actions.down = .input("/")
+                        if key.subLabel == nil { key.subLabel = "/" }
+                        configuration.layouts.qwerty.keys[index] = key
+                    }
+                    profiles[profileIndex].states[state] = configuration
+                }
+            }
+            schemaVersion = 8
+        }
     }
 }
 

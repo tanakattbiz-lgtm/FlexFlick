@@ -166,6 +166,7 @@ public final class InputEngine {
         case .globeOrEmoji:
             setMode(.emoji)
         case .nextKeyboard:
+            finishComposition()
             onHostRequest?(.nextKeyboard)
         case .dismissKeyboard:
             finishComposition()
@@ -196,6 +197,7 @@ public final class InputEngine {
     public func insertDirect(_ text: String) {
         if state.isComposing { commitComposition() }
         document.insertText(text)
+        lastCommit = nil
         clearCandidates()
         publish()
     }
@@ -253,19 +255,21 @@ public final class InputEngine {
                 selectNextCandidate()
                 return
             }
-            commitComposition()
         }
         insertSpace(" ")
     }
 
     /// 全角空白は変換中でも候補送りにせず、確定してから入れる
     private func fullWidthSpace() {
-        if state.isComposing { commitComposition() }
         insertSpace("\u{3000}")
     }
 
     private func insertSpace(_ text: String) {
-        document.insertText(text)
+        if state.isComposing {
+            commitComposition(appending: text)
+        } else {
+            document.insertText(text)
+        }
         lastCommit = nil
         clearCandidates()
         publish()
@@ -356,29 +360,34 @@ public final class InputEngine {
     }
 
     /// 未確定文字列を確定する（選択中の候補があればそれを、なければ読みのまま）
-    public func commitComposition() {
+    public func commitComposition(appending suffix: String = "") {
         guard !composition.isEmpty else { return }
         if let index = state.selectedCandidateIndex, state.candidates.indices.contains(index) {
-            commit(state.candidates[index])
-            // 文節変換で残りがある場合は残りもそのまま確定する
-            if !composition.isEmpty { commitComposition() }
+            let candidate = state.candidates[index]
+            let completesComposition = candidate.consumedCount >= composition.count
+            commit(candidate, appending: completesComposition ? suffix : "")
+            // 文節変換の残りを確定し、空白は最後の文節の後ろにだけ付ける。
+            if !composition.isEmpty { commitComposition(appending: suffix) }
             return
         }
         let reading = String(composition)
-        commit(ConversionCandidate(text: reading, consumedCount: composition.count, source: .literal))
+        commit(ConversionCandidate(text: reading, consumedCount: composition.count, source: .literal), appending: suffix)
     }
 
     /// 候補を確定する。文節変換の場合は残りの読みを未確定のまま残す。
-    private func commit(_ candidate: ConversionCandidate, continueComposition: Bool = true) {
+    private func commit(_ candidate: ConversionCandidate, continueComposition: Bool = true, appending suffix: String = "") {
         let consumed = min(max(1, candidate.consumedCount), composition.count)
         let reading = String(composition.prefix(consumed))
-        document.setMarkedText(candidate.text, selectedRange: NSRange(location: (candidate.text as NSString).length, length: 0))
+        // 確定と空白を別々のホスト操作にすると、未確定範囲の先頭へ空白が入ることがある。
+        // 空白を含めて未確定範囲を置き換え、一度に確定する。
+        let committedText = candidate.text + suffix
+        document.setMarkedText(committedText, selectedRange: NSRange(location: committedText.utf16.count, length: 0))
         document.unmarkText()
         converter?.didCommit(candidate)
         composition.removeFirst(consumed)
         cursor = max(0, cursor - consumed)
         if cursor > composition.count || cursor == 0 { cursor = composition.count }
-        lastCommit = (candidate.text, reading, document.documentIdentifier)
+        lastCommit = suffix.isEmpty ? (candidate.text, reading, document.documentIdentifier) : nil
         state.selectedCandidateIndex = nil
         if composition.isEmpty {
             syncComposingState()
@@ -619,7 +628,7 @@ public final class InputEngine {
 
     private func refreshLabels() {
         if state.isComposing {
-            state.spaceLabel = state.mode == .kana ? (state.selectedCandidateIndex == nil ? "変換" : "次候補") : "空白"
+            state.spaceLabel = state.mode == .kana ? (state.selectedCandidateIndex == nil ? "変換" : "次候補") : (state.mode == .alphabet ? "space" : "空白")
             state.returnLabel = "確定"
         } else {
             state.spaceLabel = state.mode == .alphabet ? "space" : "空白"

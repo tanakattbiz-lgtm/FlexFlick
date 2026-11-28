@@ -570,7 +570,9 @@ public final class KeyboardView: UIView {
         state.invalidateTimers()
         if !cancelled, !state.consumed {
             let action = state.key.actions[state.direction]
-            fire(action, key: state.key)
+            // タップ専用スペースは指が少し動いても空白を入力する。
+            let isPlainSpace = state.key.actions.tap == .space && !state.key.actions.hasFlickActions
+            fire(isPlainSpace ? .space : action, key: state.key)
         }
         state.consumed = true
         keyViews[state.key.id]?.isPressed = false

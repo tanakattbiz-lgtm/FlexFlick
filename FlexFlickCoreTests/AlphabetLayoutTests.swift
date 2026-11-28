@@ -3,6 +3,68 @@ import Testing
 @testable import FlexFlickCore
 
 struct AlphabetLayoutTests {
+    @Test func savedPeriodKeyGetsSlashWithoutOverwritingCustomFlick() throws {
+        var settings = AppSettings()
+        settings.schemaVersion = 7
+        for state in [DeviceState.closedPortrait, .openLandscape] {
+            var configuration = settings.profiles[0].configuration(for: state)
+            let index = try #require(configuration.layouts.qwerty.keys.firstIndex { $0.actions.tap == .input(".") })
+            configuration.layouts.qwerty.keys[index].actions.down = state == .closedPortrait ? .none : .input("~")
+            settings.profiles[0].setConfiguration(configuration, for: state)
+        }
+        let decoded = try #require(SettingsCodec.decode(try SettingsCodec.encode(settings)))
+        let standard = decoded.profiles[0].configuration(for: .closedPortrait).layouts.qwerty
+        let custom = decoded.profiles[0].configuration(for: .openLandscape).layouts.qwerty
+        #expect(standard.keys.first { $0.actions.tap == .input(".") }?.actions.down == .input("/"))
+        #expect(custom.keys.first { $0.actions.tap == .input(".") }?.actions.down == .input("~"))
+        #expect(DefaultLayouts.qwerty().keys.first { $0.actions.tap == .input(".") }?.actions.down == .input("/"))
+    }
+
+    @Test func savedPCSpaceBecomesTapOnlyWithoutChangingKanaSpace() throws {
+        var settings = AppSettings()
+        settings.schemaVersion = 6
+        var configuration = settings.profiles[0].configuration(for: .closedPortrait)
+        let index = try #require(configuration.layouts.qwerty.keys.firstIndex { $0.actions.tap == .space })
+        configuration.layouts.qwerty.keys[index].actions = KeyActions(tap: .space, left: .fullWidthSpace, right: .cursorRight)
+        settings.profiles[0].setConfiguration(configuration, for: .closedPortrait)
+        let decoded = try #require(SettingsCodec.decode(try SettingsCodec.encode(settings)))
+        let result = decoded.profiles[0].configuration(for: .closedPortrait)
+        #expect(result.layouts.qwerty.keys.first { $0.actions.tap == .space }?.actions == KeyActions(tap: .space))
+        #expect(result.layouts.kana.keys.first { $0.actions.tap == .space }?.actions.left == .fullWidthSpace)
+    }
+
+    @Test func periodKeyIsAddedToSavedStandardQwerty() throws {
+        var settings = AppSettings()
+        settings.schemaVersion = 5
+        var configuration = settings.profiles[0].configuration(for: .closedPortrait)
+        configuration.layouts.qwerty.keys.removeAll { $0.actions.tap == .input(".") }
+        let space = try #require(configuration.layouts.qwerty.keys.firstIndex { $0.actions.tap == .space })
+        configuration.layouts.qwerty.keys[space].width = 4
+        settings.profiles[0].setConfiguration(configuration, for: .closedPortrait)
+        let decoded = try #require(SettingsCodec.decode(try SettingsCodec.encode(settings)))
+        let layout = decoded.profiles[0].configuration(for: .closedPortrait).layouts.qwerty
+        let period = try #require(layout.keys.first { $0.actions.tap == .input(".") })
+        #expect(period.x == 6.75 && period.y == 3)
+        #expect(period.actions.left == .input(","))
+        #expect(layout.keys.first { $0.actions.tap == .space }?.width == 3)
+        let reloaded = try #require(SettingsCodec.decode(try SettingsCodec.encode(decoded)))
+        #expect(reloaded.profiles[0].configuration(for: .closedPortrait).layouts.qwerty.keys.filter { $0.actions.tap == .input(".") }.count == 1)
+    }
+
+    @Test func customSpaceKeyIsPreservedDuringPeriodMigration() throws {
+        var settings = AppSettings()
+        settings.schemaVersion = 5
+        var configuration = settings.profiles[0].configuration(for: .closedPortrait)
+        configuration.layouts.qwerty.keys.removeAll { $0.actions.tap == .input(".") }
+        let space = try #require(configuration.layouts.qwerty.keys.firstIndex { $0.actions.tap == .space })
+        configuration.layouts.qwerty.keys[space].width = 2
+        settings.profiles[0].setConfiguration(configuration, for: .closedPortrait)
+        let decoded = try #require(SettingsCodec.decode(try SettingsCodec.encode(settings)))
+        let layout = decoded.profiles[0].configuration(for: .closedPortrait).layouts.qwerty
+        #expect(layout.keys.first { $0.actions.tap == .space }?.width == 2)
+        #expect(!layout.keys.contains { $0.actions.tap == .input(".") })
+    }
+
     @Test func qwertyHasAllLettersAndRequiredKeys() {
         let layout = DefaultLayouts.qwerty()
         #expect(layout.containsRequiredActions(for: .alphabet))
@@ -10,7 +72,7 @@ struct AlphabetLayoutTests {
             if case .input(let text) = key.actions.tap { return text }
             return nil
         })
-        #expect(letters == Set("abcdefghijklmnopqrstuvwxyz".map(String.init)))
+        #expect(letters == Set("abcdefghijklmnopqrstuvwxyz.".map(String.init)))
         // どのキーもグリッドからはみ出さない
         for key in layout.keys {
             #expect(key.x + key.width <= layout.columns)
@@ -159,5 +221,59 @@ struct ModeColumnTests {
         #expect(leftColumn(migrated) == [.switchMode(.number), .switchMode(.alphabet), .switchMode(.kana), .globeOrEmoji])
         let kept = decoded.profiles[0].configuration(for: .openPortrait).layouts.kana
         #expect(leftColumn(kept).first == .cursorRight)
+    }
+}
+
+struct QwertyFlickTests {
+    private func key(_ letter: String, in layout: KeyLayout = DefaultLayouts.qwerty()) -> KeyDefinition? {
+        layout.keys.first { $0.actions.tap == .input(letter) }
+    }
+
+    @Test func topRowUpFlickInputsDigits() {
+        let digits = "qwertyuiop".map { key(String($0))?.actions.up }
+        #expect(digits == ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map { KeyAction.input($0) })
+        #expect(key("q")?.subLabel == "1")
+    }
+
+    @Test func otherRowsUpFlickInputsSymbols() {
+        #expect(key("a")?.actions.up == .input("@"))
+        #expect(key("l")?.actions.up == .input(")"))
+        #expect(key("z")?.actions.up == .input("*"))
+        #expect(key("m")?.actions.up == .input("?"))
+        // すべての文字キーに上フリックがある
+        let letters = DefaultLayouts.qwerty().keys.filter { if case .input = $0.actions.tap { true } else { false } }
+        #expect(letters.allSatisfy { !$0.actions.up.isNone })
+    }
+
+    @MainActor
+    @Test func upFlickSymbolIsNotUppercasedAndKeepsShift() {
+        let document = BufferTextDocument()
+        let engine = InputEngine(document: document, converter: nil)
+        engine.setMode(.alphabet)
+        engine.perform(.shift)
+        engine.perform(.input("1"))
+        engine.perform(.input("a"))
+        #expect(document.fullText == "1A")
+    }
+
+    @Test func savedQwertyWithoutFlicksIsMigrated() throws {
+        var settings = AppSettings()
+        var profile = settings.profiles[0]
+        var configuration = profile.configuration(for: .closedPortrait)
+        for index in configuration.layouts.qwerty.keys.indices where configuration.layouts.qwerty.keys[index].style == .normal {
+            configuration.layouts.qwerty.keys[index].actions.up = .none
+            configuration.layouts.qwerty.keys[index].subLabel = nil
+        }
+        // ユーザーが自分で上フリックを決めていたキーは残す
+        let wIndex = try #require(configuration.layouts.qwerty.keys.firstIndex { $0.actions.tap == .input("w") })
+        configuration.layouts.qwerty.keys[wIndex].actions.up = .input("~")
+        profile.setConfiguration(configuration, for: .closedPortrait)
+        settings.updateProfile(profile)
+        settings.schemaVersion = 4
+
+        let decoded = try #require(SettingsCodec.decode(try SettingsCodec.encode(settings)))
+        let qwerty = decoded.profiles[0].configuration(for: .closedPortrait).layouts.qwerty
+        #expect(key("q", in: qwerty)?.actions.up == .input("1"))
+        #expect(key("w", in: qwerty)?.actions.up == .input("~"))
     }
 }
