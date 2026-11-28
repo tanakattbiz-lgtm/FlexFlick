@@ -47,6 +47,8 @@ public final class AzooKeyConverter: JapaneseConverting {
     private var lastPostPredictions: [PostCompositionPredictionCandidate] = []
     private var lastCommitted: Candidate?
     private var appliedResetToken: Int?
+    /// 変換中の候補に混ぜる絵文字（初回に必要になったときに読み込む）
+    private lazy var emojiDictionary = EmojiDictionary.bundled()
     private let memoryDirectory: URL
     private let sharedDirectory: URL
 
@@ -111,13 +113,22 @@ public final class AzooKeyConverter: JapaneseConverting {
         }
         lastCandidates = merged
         let total = reading.count
-        return merged.enumerated().map { index, candidate in
+        var results = merged.enumerated().map { index, candidate in
             ConversionCandidate(
                 text: candidate.text,
                 consumedCount: Self.consumedCount(of: candidate, reading: reading, total: total),
                 source: .engine(index)
             )
         }
+        if settings.emojiCandidates {
+            // 上位の変換候補を押し下げすぎないよう、2番目の候補の後ろに読み全体を置き換える絵文字を入れる
+            let words = merged.prefix(3).map(\.text)
+            let emojis = emojiDictionary.emojis(reading: reading, words: words, limit: 4)
+                .filter { emoji in !results.contains { $0.text == emoji } }
+                .map { ConversionCandidate(text: $0, consumedCount: total, source: .literal) }
+            results.insert(contentsOf: emojis, at: min(2, results.count))
+        }
+        return results
     }
 
     private static func consumedCount(of candidate: Candidate, reading: String, total: Int) -> Int {
