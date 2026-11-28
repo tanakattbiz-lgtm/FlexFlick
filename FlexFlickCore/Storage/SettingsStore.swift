@@ -1,0 +1,196 @@
+import Foundation
+
+/// 本体アプリとキーボード拡張が共有する保存場所
+public enum SharedContainer {
+    public static let groupIdentifier = "group.jp.lustage.FlexFlick"
+
+    /// App Group のコンテナ。フルアクセスがない場合などは nil
+    public static var groupURL: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier)
+    }
+
+    /// 書き込み可能な App Group コンテナかどうか
+    public static var isGroupAccessible: Bool {
+        guard let url = groupURL else { return false }
+        return FileManager.default.isWritableFile(atPath: url.path)
+    }
+
+    /// プロセス固有の保存先（App Group が使えない場合の代替）
+    public static var localURL: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        return base.appendingPathComponent("FlexFlick", isDirectory: true)
+    }
+
+    /// 変換学習データの保存先
+    public static func learningDirectory() -> URL {
+        let base = (isGroupAccessible ? groupURL : nil) ?? localURL
+        let url = base.appendingPathComponent("ConversionMemory", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+}
+
+/// 設定ファイルの JSON 変換
+public enum SettingsCodec {
+    public static func encoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return encoder
+    }
+
+    public static func encode(_ settings: AppSettings) throws -> Data {
+        try encoder().encode(settings)
+    }
+
+    /// 復号して値を補正する。復号できない場合は nil
+    public static func decode(_ data: Data) -> AppSettings? {
+        guard var settings = try? JSONDecoder().decode(AppSettings.self, from: data) else { return nil }
+        settings.migrate()
+        settings.sanitize()
+        return settings
+    }
+
+    // MARK: プロファイルのエクスポート／インポート
+
+    public static let profileFormat = "FlexFlickProfile"
+
+    private struct ProfileEnvelope: Codable {
+        var format: String
+        var version: Int
+        var profiles: [KeyboardProfile]
+    }
+
+    public static func exportProfiles(_ profiles: [KeyboardProfile]) throws -> Data {
+        try encoder().encode(ProfileEnvelope(format: profileFormat, version: AppSettings.currentSchemaVersion, profiles: profiles))
+    }
+
+    public enum ImportError: LocalizedError {
+        case invalidFormat
+
+        public var errorDescription: String? {
+            switch self {
+            case .invalidFormat: "プロファイルのJSON形式が正しくありません。"
+            }
+        }
+    }
+
+    /// エクスポート形式・単体プロファイル・プロファイル配列のいずれも受け付ける。
+    /// 既存と ID が重複する場合は新しい ID を割り当てる。
+    public static func importProfiles(from data: Data, existingIDs: Set<UUID>) throws -> [KeyboardProfile] {
+        let decoder = JSONDecoder()
+        var profiles: [KeyboardProfile]
+        if let envelope = try? decoder.decode(ProfileEnvelope.self, from: data), envelope.format == profileFormat {
+            profiles = envelope.profiles
+        } else if let array = try? decoder.decode([KeyboardProfile].self, from: data), !array.isEmpty {
+            profiles = array
+        } else if let single = try? decoder.decode(KeyboardProfile.self, from: data),
+                  (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["states"] != nil {
+            profiles = [single]
+        } else {
+            throw ImportError.invalidFormat
+        }
+        var used = existingIDs
+        for index in profiles.indices {
+            if used.contains(profiles[index].id) { profiles[index].id = UUID() }
+            used.insert(profiles[index].id)
+            profiles[index].sanitize()
+        }
+        return profiles
+    }
+}
+
+extension AppSettings {
+    /// 古いスキーマからの移行（現在はバージョン1のみ）
+    mutating func migrate() {
+        if schemaVersion < 1 {
+            schemaVersion = 1
+        }
+    }
+}
+
+/// 設定の保存・読み込み。破損時は標準設定へ復旧する。
+public final class SettingsStore: @unchecked Sendable {
+    public enum LoadSource: Equatable, Sendable {
+        case file
+        case defaults
+        /// 破損していたため標準設定に戻した
+        case recovered
+    }
+
+    public static let changeNotificationName = "jp.lustage.FlexFlick.settingsChanged"
+    public static let fileName = "settings.json"
+
+    public let directory: URL
+    private let lock = NSLock()
+
+    public init(directory: URL) {
+        self.directory = directory
+    }
+
+    /// App Group が使えればそこを、使えなければプロセス固有の場所を使う
+    public static func shared() -> SettingsStore {
+        let base = (SharedContainer.isGroupAccessible ? SharedContainer.groupURL : nil) ?? SharedContainer.localURL
+        return SettingsStore(directory: base)
+    }
+
+    public var fileURL: URL { directory.appendingPathComponent(Self.fileName) }
+
+    public func load() -> (settings: AppSettings, source: LoadSource) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let data = try? Data(contentsOf: fileURL) else {
+            return (AppSettings(), .defaults)
+        }
+        if let settings = SettingsCodec.decode(data) {
+            return (settings, .file)
+        }
+        // 壊れたファイルは退避して標準設定で起動する
+        let backup = directory.appendingPathComponent("settings-corrupted-\(Int(Date().timeIntervalSince1970)).json")
+        try? FileManager.default.moveItem(at: fileURL, to: backup)
+        return (AppSettings(), .recovered)
+    }
+
+    public func save(_ settings: AppSettings) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var sanitized = settings
+        sanitized.sanitize()
+        let data = try SettingsCodec.encode(sanitized)
+        try data.write(to: fileURL, options: .atomic)
+        Self.postChangeNotification()
+    }
+
+    public var modificationDate: Date? {
+        (try? FileManager.default.attributesOfItem(atPath: fileURL.path))?[.modificationDate] as? Date
+    }
+
+    // MARK: プロセス間通知（本体アプリ → キーボード）
+
+    public static func postChangeNotification() {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterPostNotification(center, CFNotificationName(changeNotificationName as CFString), nil, nil, true)
+    }
+}
+
+/// Darwin 通知で設定変更を監視する
+public final class SettingsChangeObserver {
+    private let handler: () -> Void
+
+    public init(handler: @escaping () -> Void) {
+        self.handler = handler
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        let observer = Unmanaged.passUnretained(self).toOpaque()
+        CFNotificationCenterAddObserver(center, observer, { _, observer, _, _, _ in
+            guard let observer else { return }
+            let instance = Unmanaged<SettingsChangeObserver>.fromOpaque(observer).takeUnretainedValue()
+            DispatchQueue.main.async { instance.handler() }
+        }, SettingsStore.changeNotificationName as CFString, nil, .deliverImmediately)
+    }
+
+    deinit {
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterRemoveObserver(center, Unmanaged.passUnretained(self).toOpaque(), nil, nil)
+    }
+}

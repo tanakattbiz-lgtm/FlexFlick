@@ -1,0 +1,561 @@
+import Foundation
+import UIKit
+
+/// キーボード本体（ホスト）に依頼する操作
+public enum HostRequest: Equatable, Sendable {
+    case nextKeyboard
+    case dismissKeyboard
+    case nextProfile
+    case cycleAlignment
+    case setAlignment(KeyboardAlignment)
+    case showPhrases
+    case showQuickMenu
+}
+
+/// 効果音の種類（標準キーボードの音に対応）
+public enum FeedbackKind: Sendable {
+    case character
+    case delete
+    case modifier
+}
+
+/// 画面表示に必要な入力状態
+public struct EngineState: Equatable, Sendable {
+    public var mode: KeyboardMode = .kana
+    public var isComposing = false
+    public var composingText = ""
+    public var candidates: [ConversionCandidate] = []
+    public var selectedCandidateIndex: Int?
+    /// 候補が確定後の予測（未確定文字列なし）かどうか
+    public var candidatesArePredictions = false
+    public var returnLabel = "改行"
+    public var spaceLabel = "空白"
+    public var isUppercaseNext = false
+}
+
+/// フリック入力・日本語変換・削除の処理本体。
+/// UI から独立しているため、キーボード拡張と設定アプリの入力テストで共通に使う。
+@MainActor
+public final class InputEngine {
+    public private(set) var state = EngineState()
+    public var onStateChange: ((EngineState) -> Void)?
+    public var onHostRequest: ((HostRequest) -> Void)?
+
+    public var document: TextDocument
+    public let converter: JapaneseConverting?
+    public var deleteSettings = DeleteSettings() {
+        didSet { deleteUndo.limit = deleteSettings.undoLimit }
+    }
+    public var conversionSettings = ConversionSettings()
+    public var candidateLimit = 40
+    public var phrases: [Phrase] = []
+
+    /// 未確定文字列（書記素単位）
+    private var composition: [Character] = []
+    private var cursor = 0
+    private var deleteUndo = DeleteUndoBuffer()
+    private var lastDeleteWasSingle = false
+    /// 変換の取り消し用：直前に確定した文字列とその読み
+    private var lastCommit: (text: String, reading: String, documentID: UUID?)?
+
+    public init(document: TextDocument, converter: JapaneseConverting?) {
+        self.document = document
+        self.converter = converter
+        refreshLabels()
+    }
+
+    // MARK: - 公開操作
+
+    public func setMode(_ mode: KeyboardMode) {
+        if mode != .kana, mode != .emoji, state.isComposing {
+            commitComposition()
+        }
+        state.mode = mode
+        refreshLabels()
+        publish()
+    }
+
+    /// 入力先が変わった（別のテキスト欄に移った）ときに内部状態だけを初期化する
+    public func documentDidChange() {
+        composition = []
+        cursor = 0
+        lastCommit = nil
+        deleteUndo.clear()
+        converter?.reset()
+        state.candidates = []
+        state.selectedCandidateIndex = nil
+        state.candidatesArePredictions = false
+        syncComposingState()
+        refreshLabels()
+        publish()
+    }
+
+    /// キーボードを閉じる前に未確定文字列を確定する
+    public func finishComposition() {
+        if state.isComposing { commitComposition() }
+        converter?.close()
+    }
+
+    public func perform(_ action: KeyAction) {
+        if !action.isDeletion { lastDeleteWasSingle = false }
+        switch action {
+        case .none:
+            break
+        case .input(let text):
+            input(text)
+        case .deleteBackward:
+            deleteBackward()
+        case .deleteSentence:
+            bulkDelete(.sentence)
+        case .deleteLine:
+            bulkDelete(.line)
+        case .deleteWord:
+            bulkDelete(.word)
+        case .deleteCount(let count):
+            bulkDelete(.count(count))
+        case .undoDelete:
+            undoDelete()
+        case .undo:
+            undo()
+        case .cursorLeft:
+            moveCursor(-1)
+        case .cursorRight:
+            moveCursor(1)
+        case .switchMode(let mode):
+            setMode(mode)
+        case .cycleMode:
+            switch state.mode {
+            case .kana: setMode(.alphabet)
+            case .alphabet: setMode(.number)
+            case .number, .emoji: setMode(.kana)
+            }
+        case .nextProfile:
+            onHostRequest?(.nextProfile)
+        case .cycleAlignment:
+            onHostRequest?(.cycleAlignment)
+        case .setAlignment(let alignment):
+            onHostRequest?(.setAlignment(alignment))
+        case .convert:
+            if state.isComposing { selectNextCandidate() }
+        case .confirm:
+            if state.isComposing { commitComposition() }
+        case .space:
+            space()
+        case .returnKey:
+            returnKey()
+        case .modifierCycle:
+            transformLastCharacter(KanaTransform.cycle)
+        case .dakuten:
+            transformLastCharacter(KanaTransform.toggleDakuten)
+        case .handakuten:
+            transformLastCharacter(KanaTransform.toggleHandakuten)
+        case .smallKana:
+            transformLastCharacter(KanaTransform.toggleSmall)
+        case .toggleCase:
+            transformLastCharacter(KanaTransform.toggleCase)
+        case .globeOrEmoji:
+            setMode(.emoji)
+        case .nextKeyboard:
+            onHostRequest?(.nextKeyboard)
+        case .dismissKeyboard:
+            finishComposition()
+            onHostRequest?(.dismissKeyboard)
+        case .phraseList:
+            onHostRequest?(.showPhrases)
+        case .quickMenu:
+            onHostRequest?(.showQuickMenu)
+        }
+    }
+
+    /// 変換候補欄の候補を選んだとき
+    public func selectCandidate(at index: Int) {
+        guard state.candidates.indices.contains(index) else { return }
+        let candidate = state.candidates[index]
+        if state.candidatesArePredictions {
+            document.insertText(candidate.text)
+            converter?.didCommit(candidate)
+            lastCommit = nil
+            showPostPredictions()
+            publish()
+            return
+        }
+        commit(candidate)
+    }
+
+    /// 絵文字・定型文など、変換を通さずに挿入する
+    public func insertDirect(_ text: String) {
+        if state.isComposing { commitComposition() }
+        document.insertText(text)
+        clearCandidates()
+        publish()
+    }
+
+    // MARK: - 文字入力
+
+    private func input(_ text: String) {
+        guard !text.isEmpty else { return }
+        if state.mode == .kana, text != "\n" {
+            if state.selectedCandidateIndex != nil {
+                // 候補を選択中に次の文字を入力した場合は、選択中の候補を確定してから続ける
+                commitSelectedCandidate()
+            }
+            composition.insert(contentsOf: Array(text), at: cursor)
+            cursor += text.count
+            lastCommit = nil
+            updateComposition()
+            return
+        }
+        if state.isComposing { commitComposition() }
+        document.insertText(text)
+        lastCommit = nil
+        clearCandidates()
+        publish()
+    }
+
+    private func space() {
+        if state.isComposing {
+            selectNextCandidate()
+            return
+        }
+        let fullWidth = state.mode == .kana && conversionSettings.fullWidthSpace
+        document.insertText(fullWidth ? "\u{3000}" : " ")
+        lastCommit = nil
+        clearCandidates()
+        publish()
+    }
+
+    private func returnKey() {
+        if state.isComposing {
+            commitComposition()
+            return
+        }
+        document.insertText("\n")
+        lastCommit = nil
+        clearCandidates()
+        publish()
+    }
+
+    // MARK: - 未確定文字列と変換
+
+    private func updateComposition() {
+        state.selectedCandidateIndex = nil
+        if composition.isEmpty {
+            document.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
+            document.unmarkText()
+            converter?.reset()
+            clearCandidates()
+        } else {
+            refreshCandidates()
+            updateMarkedText()
+        }
+        syncComposingState()
+        refreshLabels()
+        publish()
+    }
+
+    private func refreshCandidates() {
+        let reading = String(composition)
+        var list = converter?.candidates(for: reading, limit: candidateLimit) ?? []
+        // ひらがな・カタカナ・半角カナを補助候補として追加する
+        let literals = [reading, KanaTransform.katakana(reading), KanaTransform.halfWidthKatakana(reading)]
+        for literal in literals where !list.contains(where: { $0.text == literal && $0.consumedCount == composition.count }) {
+            list.append(ConversionCandidate(text: literal, consumedCount: composition.count, source: .literal))
+        }
+        state.candidates = list
+        state.candidatesArePredictions = false
+    }
+
+    private func updateMarkedText() {
+        if let index = state.selectedCandidateIndex, state.candidates.indices.contains(index) {
+            let candidate = state.candidates[index]
+            let rest = String(composition.dropFirst(candidate.consumedCount))
+            let text = candidate.text + rest
+            document.setMarkedText(text, selectedRange: NSRange(location: (text as NSString).length, length: 0))
+        } else {
+            let text = String(composition)
+            let location = String(composition.prefix(cursor)).utf16.count
+            document.setMarkedText(text, selectedRange: NSRange(location: location, length: 0))
+        }
+    }
+
+    private func selectNextCandidate() {
+        guard !state.candidates.isEmpty else { return }
+        if let index = state.selectedCandidateIndex {
+            state.selectedCandidateIndex = (index + 1) % state.candidates.count
+        } else {
+            state.selectedCandidateIndex = 0
+        }
+        updateMarkedText()
+        refreshLabels()
+        publish()
+    }
+
+    private func commitSelectedCandidate() {
+        guard let index = state.selectedCandidateIndex, state.candidates.indices.contains(index) else { return }
+        commit(state.candidates[index], continueComposition: false)
+    }
+
+    /// 未確定文字列を確定する（選択中の候補があればそれを、なければ読みのまま）
+    public func commitComposition() {
+        guard !composition.isEmpty else { return }
+        if let index = state.selectedCandidateIndex, state.candidates.indices.contains(index) {
+            commit(state.candidates[index])
+            // 文節変換で残りがある場合は残りもそのまま確定する
+            if !composition.isEmpty { commitComposition() }
+            return
+        }
+        let reading = String(composition)
+        commit(ConversionCandidate(text: reading, consumedCount: composition.count, source: .literal))
+    }
+
+    /// 候補を確定する。文節変換の場合は残りの読みを未確定のまま残す。
+    private func commit(_ candidate: ConversionCandidate, continueComposition: Bool = true) {
+        let consumed = min(max(1, candidate.consumedCount), composition.count)
+        let reading = String(composition.prefix(consumed))
+        document.setMarkedText(candidate.text, selectedRange: NSRange(location: (candidate.text as NSString).length, length: 0))
+        document.unmarkText()
+        converter?.didCommit(candidate)
+        composition.removeFirst(consumed)
+        cursor = max(0, cursor - consumed)
+        if cursor > composition.count || cursor == 0 { cursor = composition.count }
+        lastCommit = (candidate.text, reading, document.documentIdentifier)
+        state.selectedCandidateIndex = nil
+        if composition.isEmpty {
+            syncComposingState()
+            showPostPredictions()
+        } else {
+            refreshCandidates()
+            updateMarkedText()
+            syncComposingState()
+        }
+        refreshLabels()
+        publish()
+    }
+
+    private func showPostPredictions() {
+        let predictions = converter?.postCompositionPredictions(limit: min(candidateLimit, 20)) ?? []
+        state.candidates = predictions
+        state.candidatesArePredictions = !predictions.isEmpty
+        state.selectedCandidateIndex = nil
+    }
+
+    private func clearCandidates() {
+        state.candidates = []
+        state.candidatesArePredictions = false
+        state.selectedCandidateIndex = nil
+    }
+
+    private func syncComposingState() {
+        state.isComposing = !composition.isEmpty
+        state.composingText = String(composition)
+    }
+
+    // MARK: - 削除
+
+    private func deleteBackward() {
+        if state.isComposing {
+            if state.selectedCandidateIndex != nil {
+                // 変換中の削除は変換を取り消して読みに戻す
+                state.selectedCandidateIndex = nil
+                updateMarkedText()
+                refreshLabels()
+                publish()
+                return
+            }
+            if cursor > 0 {
+                composition.remove(at: cursor - 1)
+                cursor -= 1
+                updateComposition()
+            }
+            return
+        }
+        lastCommit = nil
+        clearCandidates()
+        let before = document.contextBefore
+        let after = document.contextAfter
+        if let selected = document.selectedText, !selected.isEmpty {
+            document.deleteBackward()
+            lastDeleteWasSingle = false
+            publish()
+            return
+        }
+        guard !before.isEmpty else {
+            // 取得できる文脈がない場合も1文字削除だけは行う（過剰削除はしない）
+            document.deleteBackward()
+            publish()
+            return
+        }
+        let plan = DeleteCalculator.plan(before: before, unit: .character, settings: deleteSettings)
+        document.deleteBackward()
+        if deleteSettings.undoEnabled {
+            deleteUndo.record(plan: plan, contextBeforeDeletion: before, contextAfter: after, documentID: document.documentIdentifier, coalesce: lastDeleteWasSingle)
+        }
+        lastDeleteWasSingle = true
+        publish()
+    }
+
+    private func bulkDelete(_ unit: DeleteUnit) {
+        lastDeleteWasSingle = false
+        if state.isComposing {
+            // 未確定文字列がある場合はまず未確定文字列を消す
+            composition = []
+            cursor = 0
+            updateComposition()
+            return
+        }
+        lastCommit = nil
+        clearCandidates()
+        let before = document.contextBefore
+        let after = document.contextAfter
+        let plan = DeleteCalculator.plan(before: before, unit: unit, settings: deleteSettings)
+        guard !plan.isEmpty else {
+            publish()
+            return
+        }
+        let suffixLength = plan.preservedSuffix.utf16.count
+        if suffixLength > 0 { document.adjustTextPosition(byCharacterOffset: -suffixLength) }
+        for _ in 0..<plan.deletedText.count {
+            document.deleteBackward()
+        }
+        if suffixLength > 0 { document.adjustTextPosition(byCharacterOffset: suffixLength) }
+        if deleteSettings.undoEnabled {
+            deleteUndo.record(plan: plan, contextBeforeDeletion: before, contextAfter: after, documentID: document.documentIdentifier, coalesce: false)
+        }
+        publish()
+    }
+
+    private func undoDelete() {
+        guard deleteSettings.undoEnabled else { return }
+        if state.isComposing { return }
+        guard let entry = deleteUndo.popIfMatching(
+            contextBefore: document.contextBefore,
+            contextAfter: document.contextAfter,
+            documentID: document.documentIdentifier
+        ) else { return }
+        let suffixLength = entry.preservedSuffix.utf16.count
+        if suffixLength > 0 { document.adjustTextPosition(byCharacterOffset: -suffixLength) }
+        document.insertText(entry.deletedText)
+        if suffixLength > 0 { document.adjustTextPosition(byCharacterOffset: suffixLength) }
+        lastDeleteWasSingle = false
+        publish()
+    }
+
+    /// ↺ キー：変換中なら変換を取り消し、確定直後なら確定を取り消して読みに戻し、それ以外は削除を取り消す
+    private func undo() {
+        if state.isComposing {
+            if state.selectedCandidateIndex != nil {
+                state.selectedCandidateIndex = nil
+                updateMarkedText()
+                refreshLabels()
+                publish()
+            }
+            return
+        }
+        if let last = lastCommit, last.documentID == document.documentIdentifier,
+           document.contextBefore.hasSuffix(last.text) {
+            for _ in 0..<last.text.count { document.deleteBackward() }
+            composition = Array(last.reading)
+            cursor = composition.count
+            lastCommit = nil
+            converter?.reset()
+            updateComposition()
+            return
+        }
+        undoDelete()
+    }
+
+    // MARK: - カーソル
+
+    private func moveCursor(_ delta: Int) {
+        if state.isComposing {
+            if state.selectedCandidateIndex != nil {
+                state.selectedCandidateIndex = nil
+            }
+            cursor = (cursor + delta).clamped(to: 0...composition.count)
+            updateMarkedText()
+            refreshLabels()
+            publish()
+            return
+        }
+        lastCommit = nil
+        clearCandidates()
+        // 絵文字などの結合文字を分割しないよう、書記素1つ分の UTF-16 長で移動する
+        if delta < 0 {
+            let length = document.contextBefore.last?.utf16.count ?? 1
+            document.adjustTextPosition(byCharacterOffset: -length)
+        } else {
+            let length = document.contextAfter.first?.utf16.count ?? 1
+            document.adjustTextPosition(byCharacterOffset: length)
+        }
+        publish()
+    }
+
+    // MARK: - 濁点・小文字・大文字
+
+    private func transformLastCharacter(_ transform: (Character) -> Character?) {
+        if state.isComposing {
+            if state.selectedCandidateIndex != nil {
+                state.selectedCandidateIndex = nil
+            }
+            guard cursor > 0, let replaced = transform(composition[cursor - 1]) else {
+                updateMarkedText()
+                publish()
+                return
+            }
+            composition[cursor - 1] = replaced
+            updateComposition()
+            return
+        }
+        guard let last = document.contextBefore.last, let replaced = transform(last) else { return }
+        document.deleteBackward()
+        document.insertText(String(replaced))
+        lastCommit = nil
+        publish()
+    }
+
+    // MARK: - 表示
+
+    private func refreshLabels() {
+        if state.isComposing {
+            state.spaceLabel = state.mode == .kana ? (state.selectedCandidateIndex == nil ? "変換" : "次候補") : "空白"
+            state.returnLabel = "確定"
+        } else {
+            state.spaceLabel = state.mode == .alphabet ? "space" : "空白"
+            state.returnLabel = Self.returnTitle(for: document.returnKeyType)
+        }
+    }
+
+    public static func returnTitle(for type: UIReturnKeyType) -> String {
+        switch type {
+        case .go: "開く"
+        case .google, .yahoo, .search: "検索"
+        case .join: "接続"
+        case .next: "次へ"
+        case .route: "経路"
+        case .send: "送信"
+        case .done: "完了"
+        case .emergencyCall: "緊急電話"
+        case .continue: "続ける"
+        default: "改行"
+        }
+    }
+
+    /// 入力欄の種類に合う初期モード
+    public static func preferredMode(for type: UIKeyboardType) -> KeyboardMode? {
+        switch type {
+        case .numberPad, .decimalPad, .asciiCapableNumberPad, .numbersAndPunctuation, .phonePad: .number
+        case .URL, .emailAddress, .asciiCapable, .twitter, .webSearch: .alphabet
+        default: nil
+        }
+    }
+
+    private func publish() {
+        onStateChange?(state)
+    }
+
+    /// 返り値のラベル更新を外部から要求する（returnKeyType が変わったときなど）
+    public func refreshDisplay() {
+        refreshLabels()
+        publish()
+    }
+}
