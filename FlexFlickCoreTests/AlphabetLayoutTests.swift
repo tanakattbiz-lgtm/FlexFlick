@@ -110,3 +110,54 @@ private extension KeyLayout {
         return copy
     }
 }
+
+struct ModeColumnTests {
+    private func leftColumn(_ layout: KeyLayout) -> [KeyAction] {
+        layout.keys.filter { $0.x == 0 }.sorted { $0.y < $1.y }.map(\.actions.tap)
+    }
+
+    @Test func leftColumnIsNumberAlphabetKanaGlobeInEveryFlickLayout() {
+        let expected: [KeyAction] = [.switchMode(.number), .switchMode(.alphabet), .switchMode(.kana), .globeOrEmoji]
+        #expect(leftColumn(DefaultLayouts.kana()) == expected)
+        #expect(leftColumn(DefaultLayouts.alphabet()) == expected)
+        #expect(leftColumn(DefaultLayouts.number()) == expected)
+        let labels = DefaultLayouts.kana().keys.filter { $0.x == 0 }.sorted { $0.y < $1.y }.map(\.label)
+        #expect(labels == ["123", "ABC", "あいう", nil])
+    }
+
+    @Test func legacyLeftColumnIsMigratedButCustomizedIsKept() throws {
+        func legacy(_ layout: KeyLayout) -> KeyLayout {
+            var layout = layout
+            let old: [KeyActions] = [
+                KeyActions(tap: .cursorRight, left: .cursorLeft, right: .cursorRight),
+                KeyActions(tap: .undo, left: .undoDelete),
+                KeyActions(tap: .switchMode(.alphabet), up: .switchMode(.number)),
+                KeyActions(tap: .globeOrEmoji, up: .quickMenu, longPress: .nextKeyboard),
+            ]
+            for index in layout.keys.indices where layout.keys[index].x == 0 {
+                layout.keys[index].actions = old[Int(layout.keys[index].y)]
+                layout.keys[index].label = nil
+            }
+            return layout
+        }
+        var settings = AppSettings()
+        var profile = settings.profiles[0]
+        var untouched = profile.configuration(for: .closedPortrait)
+        untouched.layouts.kana = legacy(untouched.layouts.kana)
+        profile.setConfiguration(untouched, for: .closedPortrait)
+        var customized = profile.configuration(for: .openPortrait)
+        customized.layouts.kana = legacy(customized.layouts.kana)
+        // ユーザーが ↺ キーを別の機能に変えていた
+        let undoIndex = try #require(customized.layouts.kana.keys.firstIndex { $0.actions.tap == .undo })
+        customized.layouts.kana.keys[undoIndex].actions.tap = .deleteWord
+        profile.setConfiguration(customized, for: .openPortrait)
+        settings.updateProfile(profile)
+        settings.schemaVersion = 3
+
+        let decoded = try #require(SettingsCodec.decode(try SettingsCodec.encode(settings)))
+        let migrated = decoded.profiles[0].configuration(for: .closedPortrait).layouts.kana
+        #expect(leftColumn(migrated) == [.switchMode(.number), .switchMode(.alphabet), .switchMode(.kana), .globeOrEmoji])
+        let kept = decoded.profiles[0].configuration(for: .openPortrait).layouts.kana
+        #expect(leftColumn(kept).first == .cursorRight)
+    }
+}

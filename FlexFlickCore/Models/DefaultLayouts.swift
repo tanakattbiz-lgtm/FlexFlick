@@ -16,13 +16,19 @@ public enum DefaultLayouts {
         KeyDefinition(x: x, y: y, width: width, height: height, label: label, icon: icon, style: style, actions: actions)
     }
 
-    /// 左列と右列の機能キー（全モード共通）
-    private static func functionKeys(modeKey: KeyDefinition) -> [KeyDefinition] {
+    /// 左列の入力モード切り替え（上から 123・ABC・あいう・地球儀）
+    static func modeColumn() -> [KeyDefinition] {
         [
-            special(0, 0, icon: "arrow.right", KeyActions(tap: .cursorRight, left: .cursorLeft, right: .cursorRight)),
-            special(0, 1, icon: "arrow.uturn.backward", KeyActions(tap: .undo, left: .undoDelete)),
-            modeKey,
+            special(0, 0, label: "123", KeyActions(tap: .switchMode(.number))),
+            special(0, 1, label: "ABC", KeyActions(tap: .switchMode(.alphabet))),
+            special(0, 2, label: "あいう", KeyActions(tap: .switchMode(.kana))),
             special(0, 3, KeyActions(tap: .globeOrEmoji, up: .quickMenu, longPress: .nextKeyboard)),
+        ]
+    }
+
+    /// 左列と右列の機能キー（全モード共通）
+    private static func functionKeys() -> [KeyDefinition] {
+        modeColumn() + [
             // 削除キー：タップ=1文字 / 左=句読点・改行単位 / 上=行単位 / 右=削除取り消し / 長押し=連続削除
             special(4, 0, icon: "delete.left", KeyActions(
                 tap: .deleteBackward,
@@ -39,7 +45,7 @@ public enum DefaultLayouts {
     }
 
     public static func kana() -> KeyLayout {
-        var keys = functionKeys(modeKey: special(0, 2, KeyActions(tap: .switchMode(.alphabet), up: .switchMode(.number))))
+        var keys = functionKeys()
         keys += [
             character(1, 0, ["あ", "い", "う", "え", "お"]),
             character(2, 0, ["か", "き", "く", "け", "こ"]),
@@ -60,7 +66,7 @@ public enum DefaultLayouts {
     }
 
     public static func alphabet() -> KeyLayout {
-        var keys = functionKeys(modeKey: special(0, 2, KeyActions(tap: .switchMode(.number), up: .switchMode(.kana))))
+        var keys = functionKeys()
         keys += [
             character(1, 0, ["@", "#", "/", "&", "_"], label: "@#/&_"),
             character(2, 0, ["a", "b", "c"], label: "ABC"),
@@ -107,7 +113,7 @@ public enum DefaultLayouts {
     }
 
     public static func number() -> KeyLayout {
-        var keys = functionKeys(modeKey: special(0, 2, KeyActions(tap: .switchMode(.kana), up: .switchMode(.alphabet))))
+        var keys = functionKeys()
         keys += [
             character(1, 0, ["1", "☆", "♪", "→"], subLabel: "☆♪→"),
             character(2, 0, ["2", "¥", "$", "€"], subLabel: "¥$€"),

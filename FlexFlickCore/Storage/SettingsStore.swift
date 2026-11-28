@@ -154,6 +154,36 @@ extension AppSettings {
             }
             schemaVersion = 3
         }
+        if schemaVersion < 4 {
+            // v4：左列を「→・↺・モード・地球儀」から「123・ABC・あいう・地球儀」に変えた。
+            // 旧標準の並びのままのレイアウトだけを置き換える
+            for profileIndex in profiles.indices {
+                for (state, var configuration) in profiles[profileIndex].states {
+                    configuration.layouts.kana.replaceLegacyModeColumn()
+                    configuration.layouts.alphabet.replaceLegacyModeColumn()
+                    configuration.layouts.number.replaceLegacyModeColumn()
+                    profiles[profileIndex].states[state] = configuration
+                }
+            }
+            schemaVersion = 4
+        }
+    }
+}
+
+extension KeyLayout {
+    /// 旧標準の左列（→・↺・モード切替・地球儀）が残っていれば、新しい左列に置き換える
+    mutating func replaceLegacyModeColumn() {
+        func index(at row: Double) -> Int? {
+            keys.firstIndex { $0.x == 0 && $0.y == row && $0.width == 1 && $0.height == 1 && !$0.isHidden }
+        }
+        guard let cursor = index(at: 0), keys[cursor].actions.tap == .cursorRight,
+              let undo = index(at: 1), keys[undo].actions.tap == .undo,
+              let mode = index(at: 2), case .switchMode = keys[mode].actions.tap,
+              let globe = index(at: 3), keys[globe].actions.tap == .globeOrEmoji else { return }
+        let replacements = DefaultLayouts.modeColumn()
+        for (position, keyIndex) in [cursor, undo, mode, globe].enumerated() {
+            keys[keyIndex] = replacements[position]
+        }
     }
 }
 
