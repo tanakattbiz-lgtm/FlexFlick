@@ -61,6 +61,24 @@ struct SettingsTests {
         #expect(decoded.schemaVersion == AppSettings.currentSchemaVersion)
     }
 
+    @Test func localSettingsAreAdoptedIntoSharedStoreOnce() throws {
+        let local = temporaryStore()
+        let shared = temporaryStore()
+        var settings = AppSettings()
+        settings.profileLocked = true
+        try local.save(settings)
+
+        shared.adoptLocalSettingsIfNeeded(from: local)
+        #expect(shared.load().settings.profileLocked)
+
+        // 共有側にすでに設定があれば上書きしない
+        var other = AppSettings()
+        other.profileLocked = false
+        try shared.save(other)
+        shared.adoptLocalSettingsIfNeeded(from: local)
+        #expect(!shared.load().settings.profileLocked)
+    }
+
     @Test func storePersistsAcrossLoads() throws {
         let store = temporaryStore()
         var settings = AppSettings()

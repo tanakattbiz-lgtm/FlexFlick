@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// 本体アプリとキーボード拡張が共有する保存場所
 public enum SharedContainer {
@@ -9,10 +10,27 @@ public enum SharedContainer {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: groupIdentifier)
     }
 
-    /// 書き込み可能な App Group コンテナかどうか
-    public static var isGroupAccessible: Bool {
+    /// 書き込み可能な App Group コンテナかどうか。
+    /// コンテナ直下は access(2) では書き込み不可と判定されることがあるため、実際に小さなファイルを書いて確かめる
+    public static let isGroupAccessible: Bool = {
         guard let url = groupURL else { return false }
-        return FileManager.default.isWritableFile(atPath: url.path)
+        let probe = url.appendingPathComponent(".write-probe")
+        do {
+            try Data().write(to: probe, options: .atomic)
+            try? FileManager.default.removeItem(at: probe)
+            return true
+        } catch {
+            logger.error("App Group に書き込めません: \(url.path, privacy: .public) \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }()
+
+    static let logger = Logger(subsystem: "jp.lustage.FlexFlick", category: "SharedContainer")
+
+    /// App Group コンテナの中身を読めるかどうか（フルアクセスのないキーボードでは読めないことがある）
+    public static var isGroupReadable: Bool {
+        guard let url = groupURL else { return false }
+        return (try? FileManager.default.contentsOfDirectory(atPath: url.path)) != nil
     }
 
     /// プロセス固有の保存先（App Group が使えない場合の代替）
@@ -160,8 +178,26 @@ public final class SettingsStore: @unchecked Sendable {
 
     /// App Group が使えればそこを、使えなければプロセス固有の場所を使う
     public static func shared() -> SettingsStore {
-        let base = (SharedContainer.isGroupAccessible ? SharedContainer.groupURL : nil) ?? SharedContainer.localURL
-        return SettingsStore(directory: base)
+        let local = SettingsStore(directory: SharedContainer.localURL)
+        SharedContainer.logger.info("App Group: url=\(SharedContainer.groupURL?.path ?? "nil", privacy: .public) writable=\(SharedContainer.isGroupAccessible, privacy: .public)")
+        guard let group = SharedContainer.groupURL.map(SettingsStore.init(directory:)) else { return local }
+        if SharedContainer.isGroupAccessible {
+            group.adoptLocalSettingsIfNeeded(from: local)
+            return group
+        }
+        // 書き込めなくても、共有の設定が読めるならそれに従う
+        if SharedContainer.isGroupReadable, FileManager.default.fileExists(atPath: group.fileURL.path) {
+            return group
+        }
+        return local
+    }
+
+    /// 以前 App Group を使えずプロセス固有の場所に保存していた設定を、共有の場所へ引き継ぐ
+    func adoptLocalSettingsIfNeeded(from local: SettingsStore) {
+        let manager = FileManager.default
+        guard !manager.fileExists(atPath: fileURL.path), manager.fileExists(atPath: local.fileURL.path) else { return }
+        try? manager.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? manager.copyItem(at: local.fileURL, to: fileURL)
     }
 
     public var fileURL: URL { directory.appendingPathComponent(Self.fileName) }
