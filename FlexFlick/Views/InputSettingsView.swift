@@ -32,6 +32,7 @@ struct InputSettingsView: View {
             }
 
             Section("削除・キー操作") {
+                NavigationLink("カーソル移動") { CursorPadSettingsView() }
                 NavigationLink("削除キーの設定") { DeleteSettingsView() }
                 NavigationLink("キー操作の割り当て") { KeyAssignmentListView() }
             }
@@ -43,6 +44,80 @@ struct InputSettingsView: View {
             }
         }
         .navigationTitle("入力・操作")
+    }
+}
+
+struct CursorPadSettingsView: View {
+    @Environment(SettingsModel.self) private var model
+
+    var body: some View {
+        let pad = model.binding(\.cursorPad)
+        List {
+            EditingTargetSection()
+
+            Section {
+                Toggle("カーソル移動領域を使う", isOn: pad.enabled)
+            } footer: {
+                Text("キーボードの一辺に置いた帯の上を左右にスワイプすると、指を離さずに続けてカーソルを動かせます。帯の上では文字は入力されません。")
+            }
+
+            if pad.wrappedValue.enabled {
+                Section {
+                    ScaledKeyboardPreview(
+                        settings: model.settings,
+                        profileID: model.editingProfileID,
+                        state: model.editingState,
+                        mode: model.editingMode,
+                        simulatedWidth: PreviewWidths.width(for: model.editingState)
+                    )
+                    .listRowInsets(EdgeInsets())
+                    Picker("配置", selection: pad.position) {
+                        ForEach(CursorPadPosition.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    ValueSlider(
+                        title: pad.wrappedValue.position.isVertical ? "領域の幅" : "領域の高さ",
+                        value: pad.size,
+                        range: CursorPadSettings.sizeRange,
+                        unit: "pt"
+                    )
+                } header: {
+                    Text("領域")
+                } footer: {
+                    Text("領域の分だけキーが小さくなります。キーが小さくなりすぎないよう、太さはキー領域の4割までに抑えます。")
+                }
+
+                Section {
+                    ValueSlider(title: "スワイプ感度", value: pad.sensitivity, range: 0.2...3, step: 0.05, unit: "倍", format: "%.2f")
+                    ValueSlider(title: "移動速度", value: pad.speed, range: 0.2...4, step: 0.05, unit: "倍", format: "%.2f")
+                    Toggle("速く動かすと加速する", isOn: pad.accelerationEnabled)
+                    if pad.wrappedValue.accelerationEnabled {
+                        ValueSlider(title: "加速の強さ", value: pad.acceleration, range: 0...3, step: 0.05, unit: "倍", format: "%.2f")
+                    }
+                } header: {
+                    Text("動き")
+                } footer: {
+                    Text("感度を上げると、少し指を動かしただけで動き始めます。ゆっくり動かすと1文字ずつ、速く大きく動かすと加速して多くの文字を移動します。")
+                }
+
+                Section {
+                    Toggle("上下のスワイプで行を移動", isOn: pad.verticalEnabled)
+                } footer: {
+                    Text("iOS からは文字列しか取得できないため、改行で区切られた行の間を移動します。折り返して表示されている行の間は移動できません。")
+                }
+
+                Section {
+                    Toggle("カーソル移動時に振動", isOn: pad.hapticsEnabled)
+                } footer: {
+                    Text("キーボードのフルアクセスが許可されていない場合、iOS によって振動が無効になることがあります。")
+                }
+
+                Section {
+                    Button("この状態のカーソル移動設定を標準に戻す") { pad.wrappedValue = CursorPadSettings() }
+                }
+            }
+        }
+        .navigationTitle("カーソル移動")
     }
 }
 

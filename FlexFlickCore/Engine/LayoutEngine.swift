@@ -10,6 +10,8 @@ public struct KeyboardGeometry: Equatable, Sendable {
     public var candidateRect: CGRect
     /// キーを配置する領域
     public var keysRect: CGRect
+    /// カーソル移動領域（無効なら nil）
+    public var cursorPadRect: CGRect?
     /// 表示領域に収めるため OS の制約に合わせて縮小したか
     public var wasConstrained: Bool
 }
@@ -20,7 +22,12 @@ public enum LayoutEngine {
 
     /// 利用可能な幅からキーボードの位置と大きさを決める。
     /// 固定サイズの場合、画面が広くなっても拡大しない。表示領域を超える場合のみ縮める。
-    public static func geometry(for frame: KeyboardFrame, containerWidth: CGFloat, maximumHeight: CGFloat = maximumContainerHeight) -> KeyboardGeometry {
+    public static func geometry(
+        for frame: KeyboardFrame,
+        cursorPad: CursorPadSettings? = nil,
+        containerWidth: CGFloat,
+        maximumHeight: CGFloat = maximumContainerHeight
+    ) -> KeyboardGeometry {
         let availableWidth = max(0, containerWidth - frame.marginLeft - frame.marginRight)
         var constrained = false
 
@@ -62,20 +69,57 @@ public enum LayoutEngine {
         let keyboardRect = CGRect(x: max(0, x), y: frame.marginTop, width: width, height: height)
         let candidateHeight = min(CGFloat(frame.candidateBarHeight), height * 0.4)
         let candidateRect = CGRect(x: keyboardRect.minX, y: keyboardRect.minY, width: width, height: candidateHeight)
-        let keysRect = CGRect(
+        var keysRect = CGRect(
             x: keyboardRect.minX + frame.paddingLeft,
             y: candidateRect.maxY + frame.paddingTop,
             width: max(10, width - frame.paddingLeft - frame.paddingRight),
             height: max(10, height - candidateHeight - frame.paddingTop - frame.paddingBottom)
         )
+        var cursorPadRect: CGRect?
+        if let cursorPad, cursorPad.enabled {
+            let split = splitCursorPad(from: keysRect, settings: cursorPad)
+            keysRect = split.keys
+            cursorPadRect = split.pad
+        }
         let containerHeight = (frame.marginTop + height + frame.marginBottom).rounded(.up)
         return KeyboardGeometry(
             containerSize: CGSize(width: containerWidth, height: containerHeight),
             keyboardRect: keyboardRect,
             candidateRect: candidateRect,
             keysRect: keysRect,
+            cursorPadRect: cursorPadRect,
             wasConstrained: constrained
         )
+    }
+
+    /// キー領域の一辺をカーソル移動領域として切り出す。キーが潰れないよう太さは領域の4割までにする
+    static func splitCursorPad(from rect: CGRect, settings: CursorPadSettings) -> (keys: CGRect, pad: CGRect) {
+        let gap: CGFloat = 4
+        let length = settings.position.isVertical ? rect.width : rect.height
+        let size = min(CGFloat(settings.size), length * 0.4)
+        let used = size + gap
+        switch settings.position {
+        case .top:
+            return (
+                CGRect(x: rect.minX, y: rect.minY + used, width: rect.width, height: rect.height - used),
+                CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: size)
+            )
+        case .bottom:
+            return (
+                CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height - used),
+                CGRect(x: rect.minX, y: rect.maxY - size, width: rect.width, height: size)
+            )
+        case .left:
+            return (
+                CGRect(x: rect.minX + used, y: rect.minY, width: rect.width - used, height: rect.height),
+                CGRect(x: rect.minX, y: rect.minY, width: size, height: rect.height)
+            )
+        case .right:
+            return (
+                CGRect(x: rect.minX, y: rect.minY, width: rect.width - used, height: rect.height),
+                CGRect(x: rect.maxX - size, y: rect.minY, width: size, height: rect.height)
+            )
+        }
     }
 
     /// グリッド座標のキーを実際の矩形に変換する（キー間隔を差し引いた描画矩形）

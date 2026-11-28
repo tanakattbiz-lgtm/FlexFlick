@@ -183,6 +183,11 @@ public final class KeyboardController {
         view.onDeleteFromPanel = { [weak self] in self?.engine.perform(.deleteBackward) }
         view.onPhrase = { [weak self] phrase in self?.engine.insertDirect(phrase.text) }
         view.onSideSwitch = { [weak self] in self?.handle(.cycleAlignment) }
+        view.onCursorMove = { [weak self] movement in
+            guard let self else { return }
+            self.engine.moveCursor(byLines: movement.lines)
+            self.engine.moveCursor(by: movement.characters)
+        }
         view.onQuickMenu = { [weak self] action in self?.handle(action) }
     }
 

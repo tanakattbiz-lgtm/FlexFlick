@@ -478,11 +478,17 @@ public final class InputEngine {
     // MARK: - カーソル
 
     private func moveCursor(_ delta: Int) {
+        moveCursor(by: delta)
+    }
+
+    /// 指定した文字数（書記素単位）だけカーソルを動かす。変換中は未確定文字列の中で動かす
+    public func moveCursor(by count: Int) {
+        guard count != 0 else { return }
         if state.isComposing {
             if state.selectedCandidateIndex != nil {
                 state.selectedCandidateIndex = nil
             }
-            cursor = (cursor + delta).clamped(to: 0...composition.count)
+            cursor = (cursor + count).clamped(to: 0...composition.count)
             updateMarkedText()
             refreshLabels()
             publish()
@@ -490,13 +496,49 @@ public final class InputEngine {
         }
         lastCommit = nil
         clearCandidates()
-        // 絵文字などの結合文字を分割しないよう、書記素1つ分の UTF-16 長で移動する
-        if delta < 0 {
-            let length = document.contextBefore.last?.utf16.count ?? 1
-            document.adjustTextPosition(byCharacterOffset: -length)
+        // 絵文字などの結合文字を分割しないよう、書記素ごとの UTF-16 長で移動する。
+        // 取得できる文脈の外は1単位ずつ動かす（端を越えた分は iOS 側で止まる）
+        let characters = count < 0 ? Array(document.contextBefore.suffix(-count)) : Array(document.contextAfter.prefix(count))
+        let known = characters.reduce(0) { $0 + $1.utf16.count }
+        let length = known + abs(count) - characters.count
+        document.adjustTextPosition(byCharacterOffset: count < 0 ? -length : length)
+        publish()
+    }
+
+    /// 行単位でカーソルを動かす（負なら上）。
+    /// iOS から取得できるのは文字列だけなので、改行で区切られた行の範囲で同じ列へ移動する。
+    /// 折り返しによる見た目上の行は判別できない。
+    public func moveCursor(byLines lines: Int) {
+        guard lines != 0 else { return }
+        if state.isComposing { commitComposition() }
+        lastCommit = nil
+        clearCandidates()
+        let before = Array(document.contextBefore)
+        let after = Array(document.contextAfter)
+        let currentLineStart = (before.lastIndex { $0.isNewline }).map { $0 + 1 } ?? 0
+        let column = before.count - currentLineStart
+        if lines < 0 {
+            var lineStart = currentLineStart
+            var lineEnd = before.count
+            for _ in 0..<(-lines) where lineStart > 0 {
+                lineEnd = lineStart - 1
+                lineStart = (before[..<lineEnd].lastIndex { $0.isNewline }).map { $0 + 1 } ?? 0
+            }
+            // 前の行がなければ、今の行の先頭へ動かす
+            let target = lineStart == currentLineStart ? currentLineStart : min(lineStart + column, lineEnd)
+            let length = before[target...].reduce(0) { $0 + $1.utf16.count }
+            if length > 0 { document.adjustTextPosition(byCharacterOffset: -length) }
         } else {
-            let length = document.contextAfter.first?.utf16.count ?? 1
-            document.adjustTextPosition(byCharacterOffset: length)
+            var lineEnd = after.firstIndex { $0.isNewline } ?? after.count
+            var lineStart: Int?
+            for _ in 0..<lines where lineEnd < after.count {
+                lineStart = lineEnd + 1
+                lineEnd = after[(lineEnd + 1)...].firstIndex { $0.isNewline } ?? after.count
+            }
+            // 次の行がなければ、今の行の末尾へ動かす
+            let target = lineStart.map { min($0 + column, lineEnd) } ?? lineEnd
+            let length = after[..<target].reduce(0) { $0 + $1.utf16.count }
+            if length > 0 { document.adjustTextPosition(byCharacterOffset: length) }
         }
         publish()
     }

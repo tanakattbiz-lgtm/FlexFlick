@@ -500,6 +500,101 @@ public struct DeleteSettings: Codable, Hashable, Sendable {
     }
 }
 
+// MARK: - カーソル移動
+
+/// カーソル移動領域の配置（キー領域のどの辺に置くか）
+public enum CursorPadPosition: String, Codable, CaseIterable, Sendable {
+    case top
+    case bottom
+    case left
+    case right
+
+    public var displayName: String {
+        switch self {
+        case .top: "キーの上"
+        case .bottom: "キーの下"
+        case .left: "キーの左"
+        case .right: "キーの右"
+        }
+    }
+
+    /// 左右に置く場合は縦長の領域になる
+    public var isVertical: Bool { self == .left || self == .right }
+}
+
+/// スワイプでカーソルを移動する専用領域の設定
+public struct CursorPadSettings: Codable, Hashable, Sendable {
+    public var enabled: Bool
+    public var position: CursorPadPosition
+    /// 領域の太さ（上下配置なら高さ、左右配置なら幅, pt）
+    public var size: Double
+    /// スワイプ感度（大きいほど短い距離で動き始める）
+    public var sensitivity: Double
+    /// 移動速度（大きいほど同じ距離で多くの文字を移動する）
+    public var speed: Double
+    /// 指を速く動かしたときに移動量を増やす
+    public var accelerationEnabled: Bool
+    /// 加速の強さ
+    public var acceleration: Double
+    /// 上下方向のスワイプで行を移動する
+    public var verticalEnabled: Bool
+    /// 1文字移動するごとに振動する
+    public var hapticsEnabled: Bool
+
+    public static let sizeRange: ClosedRange<Double> = 16...80
+
+    public init() {
+        enabled = true
+        position = .bottom
+        size = 28
+        sensitivity = 1
+        speed = 1
+        accelerationEnabled = true
+        acceleration = 1
+        verticalEnabled = true
+        hapticsEnabled = true
+    }
+
+    public init(from decoder: Decoder) throws {
+        let d = CursorPadSettings()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = c.value(.enabled, default: d.enabled)
+        position = c.value(.position, default: d.position)
+        size = c.value(.size, default: d.size)
+        sensitivity = c.value(.sensitivity, default: d.sensitivity)
+        speed = c.value(.speed, default: d.speed)
+        accelerationEnabled = c.value(.accelerationEnabled, default: d.accelerationEnabled)
+        acceleration = c.value(.acceleration, default: d.acceleration)
+        verticalEnabled = c.value(.verticalEnabled, default: d.verticalEnabled)
+        hapticsEnabled = c.value(.hapticsEnabled, default: d.hapticsEnabled)
+    }
+
+    /// 動き始めるまでの距離（pt）。誤操作を防ぐ遊び
+    public var startThreshold: Double { 8 / max(0.2, sensitivity) }
+
+    /// 1文字移動するのに必要な距離（pt, 加速なし）
+    public var stepDistance: Double { 12 / max(0.2, speed) }
+
+    /// 行を移動するのに必要な距離（pt）
+    public var lineStepDistance: Double { 28 / max(0.2, speed) }
+
+    /// 指の速さ（pt/秒）に応じた移動量の倍率。ゆっくり動かせば 1 倍で1文字ずつ動く
+    public func accelerationFactor(forVelocity velocity: Double) -> Double {
+        guard accelerationEnabled else { return 1 }
+        let slow = 150.0
+        let excess = max(0, abs(velocity) - slow) / slow
+        return min(1 + excess * acceleration, 8)
+    }
+
+    public mutating func sanitize() {
+        let d = CursorPadSettings()
+        size = size.sanitized(Self.sizeRange, fallback: d.size)
+        sensitivity = sensitivity.sanitized(0.2...3, fallback: d.sensitivity)
+        speed = speed.sanitized(0.2...4, fallback: d.speed)
+        acceleration = acceleration.sanitized(0...3, fallback: d.acceleration)
+    }
+}
+
 // MARK: - 端末状態ごとの設定一式
 
 /// 1つの端末状態に適用するすべての設定
@@ -509,19 +604,22 @@ public struct StateConfiguration: Codable, Hashable, Sendable {
     public var design: KeyboardDesign
     public var flick: FlickSettings
     public var delete: DeleteSettings
+    public var cursorPad: CursorPadSettings
 
     public init(
         frame: KeyboardFrame = KeyboardFrame(),
         layouts: KeyLayoutSet = .standard(),
         design: KeyboardDesign = KeyboardDesign(),
         flick: FlickSettings = FlickSettings(),
-        delete: DeleteSettings = DeleteSettings()
+        delete: DeleteSettings = DeleteSettings(),
+        cursorPad: CursorPadSettings = CursorPadSettings()
     ) {
         self.frame = frame
         self.layouts = layouts
         self.design = design
         self.flick = flick
         self.delete = delete
+        self.cursorPad = cursorPad
     }
 
     public init(from decoder: Decoder) throws {
@@ -531,6 +629,7 @@ public struct StateConfiguration: Codable, Hashable, Sendable {
         design = c.value(.design, default: KeyboardDesign())
         flick = c.value(.flick, default: FlickSettings())
         delete = c.value(.delete, default: DeleteSettings())
+        cursorPad = c.value(.cursorPad, default: CursorPadSettings())
     }
 
     public mutating func sanitize() {
@@ -539,5 +638,6 @@ public struct StateConfiguration: Codable, Hashable, Sendable {
         design.sanitize()
         flick.sanitize()
         delete.sanitize()
+        cursorPad.sanitize()
     }
 }

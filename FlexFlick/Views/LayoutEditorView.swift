@@ -120,7 +120,7 @@ struct LayoutEditorView: View {
 
     private var canvas: some View {
         let configuration = model.editingConfiguration
-        let geometry = LayoutEngine.geometry(for: configuration.frame, containerWidth: simulatedWidth)
+        let geometry = LayoutEngine.geometry(for: configuration.frame, cursorPad: configuration.cursorPad, containerWidth: simulatedWidth)
         let height = geometry.containerSize.height
         return GeometryReader { proxy in
             let scale = min(1, proxy.size.width / simulatedWidth)

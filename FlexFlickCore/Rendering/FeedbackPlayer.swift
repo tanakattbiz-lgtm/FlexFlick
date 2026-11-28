@@ -7,6 +7,7 @@ import UIKit
 @MainActor
 final class FeedbackPlayer {
     private var impact: UIImpactFeedbackGenerator?
+    private let selection = UISelectionFeedbackGenerator()
     private var player: AVAudioPlayer?
     private var settings = FlickSettings()
 
@@ -23,6 +24,16 @@ final class FeedbackPlayer {
 
     func prepare() {
         impact?.prepare()
+    }
+
+    func prepareCursorTick() {
+        selection.prepare()
+    }
+
+    /// カーソルが動いたときの軽い振動（標準キーボードのトラックパッド操作に近いもの）
+    func cursorTick() {
+        selection.selectionChanged()
+        selection.prepare()
     }
 
     func play(_ kind: FeedbackKind) {

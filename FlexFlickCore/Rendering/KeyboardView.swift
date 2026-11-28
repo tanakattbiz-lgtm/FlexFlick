@@ -32,6 +32,8 @@ public final class KeyboardView: UIView {
     /// 地球儀キーのタッチイベント（UIInputViewController.handleInputModeList に渡す）
     public var onInputModeListEvent: ((UIView, UIEvent) -> Void)?
     public var onDeleteFromPanel: (() -> Void)?
+    /// カーソル移動領域のスワイプによる移動
+    public var onCursorMove: ((CursorPadTracker.Movement) -> Void)?
 
     /// false の場合はタッチを受け付けない（レイアウトエディターのプレビュー用）
     public var isInteractive = true
@@ -45,6 +47,7 @@ public final class KeyboardView: UIView {
     private let candidateBar = CandidateBarView()
     private let keysContainer = UIView()
     private let guideView = FlickGuideView()
+    private let cursorPad = CursorPadView()
     private let sideSwitchButton = UIButton(type: .system)
     private let candidateList = CandidateListView()
     private let emojiPanel = EmojiPanelView()
@@ -64,6 +67,9 @@ public final class KeyboardView: UIView {
     private var overlay: Overlay = .none
     private var activeTouches: [ObjectIdentifier: TouchState] = [:]
     private var inputModeTouch: UITouch?
+    /// カーソル移動領域で操作中のタッチ
+    private var cursorTouch: UITouch?
+    private var cursorTracker: CursorPadTracker?
     private var lastFireTime: TimeInterval = 0
 
     private final class TouchState {
@@ -106,6 +112,7 @@ public final class KeyboardView: UIView {
         addSubview(keyboardBackground)
         addSubview(candidateBar)
         addSubview(keysContainer)
+        keysContainer.addSubview(cursorPad)
         addSubview(sideSwitchButton)
         for view in [candidateList, emojiPanel, quickMenu, phraseList] as [UIView] {
             view.isHidden = true
@@ -156,7 +163,7 @@ public final class KeyboardView: UIView {
         theme = newTheme
         feedback.apply(model.configuration.flick)
 
-        if previous?.configuration.frame != model.configuration.frame {
+        if previous?.configuration.frame != model.configuration.frame || previous?.configuration.cursorPad != model.configuration.cursorPad {
             setNeedsLayout()
         }
         if previous?.engineState.mode != model.engineState.mode || themeChanged {
@@ -178,6 +185,17 @@ public final class KeyboardView: UIView {
             theme: theme
         )
         reloadKeys()
+        layoutCursorPad()
+    }
+
+    private func layoutCursorPad() {
+        guard let model, let rect = geometry?.cursorPadRect else {
+            cursorPad.isHidden = true
+            return
+        }
+        cursorPad.isHidden = false
+        cursorPad.frame = rect
+        cursorPad.configure(theme: theme, settings: model.configuration.cursorPad)
     }
 
     private func applyStaticColors() {
@@ -278,7 +296,12 @@ public final class KeyboardView: UIView {
     public override func layoutSubviews() {
         super.layoutSubviews()
         guard let model, bounds.width > 0 else { return }
-        let geometry = LayoutEngine.geometry(for: model.configuration.frame, containerWidth: bounds.width, maximumHeight: max(bounds.height, 120))
+        let geometry = LayoutEngine.geometry(
+            for: model.configuration.frame,
+            cursorPad: model.configuration.cursorPad,
+            containerWidth: bounds.width,
+            maximumHeight: max(bounds.height, 120)
+        )
         self.geometry = geometry
         keyboardBackground.frame = geometry.keyboardRect
         candidateBar.frame = geometry.candidateRect
@@ -297,6 +320,7 @@ public final class KeyboardView: UIView {
         phraseList.frame = panelRect
         layoutSideSwitchButton(geometry: geometry, frame: model.configuration.frame)
         reloadKeys()
+        layoutCursorPad()
     }
 
     private func layoutSideSwitchButton(geometry: KeyboardGeometry, frame: KeyboardFrame) {
@@ -367,9 +391,15 @@ public final class KeyboardView: UIView {
         guard isInteractive, let model, let geometry else { return }
         for touch in touches {
             let point = touch.location(in: self)
+            // カーソル操作中は、ほかの指が触れても文字を入力しない
+            if cursorTouch != nil { continue }
             // 新しいタッチが始まったら、押下中のキーを先に確定する（連続入力の取りこぼし防止）
             for state in activeTouches.values where !state.consumed {
                 finish(state, cancelled: false)
+            }
+            if let padRect = geometry.cursorPadRect, padRect.insetBy(dx: -2, dy: -2).contains(point) {
+                beginCursorTouch(touch, at: point, settings: model.configuration.cursorPad)
+                continue
             }
             let layout = currentLayout
             guard let key = LayoutEngine.key(at: point, in: layout, keysRect: geometry.keysRect) else { continue }
@@ -460,6 +490,10 @@ public final class KeyboardView: UIView {
                 onInputModeListEvent?(self, event)
                 continue
             }
+            if touch == cursorTouch {
+                moveCursorTouch(touch, event: event)
+                continue
+            }
             guard let state = activeTouches[ObjectIdentifier(touch)], !state.consumed else { continue }
             let point = touch.location(in: self)
             let translation = CGVector(dx: point.x - state.start.x, dy: point.y - state.start.y)
@@ -493,6 +527,10 @@ public final class KeyboardView: UIView {
                 releaseInputModeTouch()
                 continue
             }
+            if touch == cursorTouch {
+                endCursorTouch()
+                continue
+            }
             guard let state = activeTouches[ObjectIdentifier(touch)] else { continue }
             finish(state, cancelled: false)
         }
@@ -505,9 +543,45 @@ public final class KeyboardView: UIView {
                 releaseInputModeTouch()
                 continue
             }
+            if touch == cursorTouch {
+                endCursorTouch()
+                continue
+            }
             guard let state = activeTouches[ObjectIdentifier(touch)] else { continue }
             finish(state, cancelled: true)
         }
+    }
+
+    // MARK: カーソル移動領域
+
+    private func beginCursorTouch(_ touch: UITouch, at point: CGPoint, settings: CursorPadSettings) {
+        cursorTouch = touch
+        cursorTracker = CursorPadTracker(settings: settings, start: point, time: touch.timestamp)
+        cursorPad.isActive = true
+        guideView.hide()
+        if settings.hapticsEnabled { feedback.prepareCursorTick() }
+    }
+
+    private func moveCursorTouch(_ touch: UITouch, event: UIEvent?) {
+        guard var tracker = cursorTracker else { return }
+        // 指の動きを取りこぼさないよう、まとめて届いた途中の位置も順に処理する
+        let samples = event?.coalescedTouches(for: touch) ?? [touch]
+        var total = CursorPadTracker.Movement.zero
+        for sample in samples {
+            let movement = tracker.move(to: sample.location(in: self), time: sample.timestamp)
+            total.characters += movement.characters
+            total.lines += movement.lines
+        }
+        cursorTracker = tracker
+        guard !total.isZero else { return }
+        if tracker.settings.hapticsEnabled { feedback.cursorTick() }
+        onCursorMove?(total)
+    }
+
+    private func endCursorTouch() {
+        cursorTouch = nil
+        cursorTracker = nil
+        cursorPad.isActive = false
     }
 
     private func releaseInputModeTouch() {
