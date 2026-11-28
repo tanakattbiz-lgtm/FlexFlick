@@ -70,7 +70,7 @@ public final class InputEngine {
     // MARK: - 公開操作
 
     public func setMode(_ mode: KeyboardMode) {
-        if mode != .kana, mode != .emoji, state.isComposing {
+        if mode != state.mode, state.isComposing {
             commitComposition()
         }
         state.mode = mode
@@ -210,7 +210,7 @@ public final class InputEngine {
             // 大文字固定でなければ1文字で解除する（標準キーボードと同じ）
             if !state.isCapsLock { state.isUppercaseNext = false }
         }
-        if state.mode == .kana, text != "\n" {
+        if state.mode != .emoji, text != "\n" {
             if state.selectedCandidateIndex != nil {
                 // 候補を選択中に次の文字を入力した場合は、選択中の候補を確定してから続ける
                 commitSelectedCandidate()
@@ -249,8 +249,11 @@ public final class InputEngine {
 
     private func space() {
         if state.isComposing {
-            selectNextCandidate()
-            return
+            if state.mode == .kana {
+                selectNextCandidate()
+                return
+            }
+            commitComposition()
         }
         insertSpace(" ")
     }
@@ -304,6 +307,19 @@ public final class InputEngine {
         let literals = [reading, KanaTransform.katakana(reading), KanaTransform.halfWidthKatakana(reading)]
         for literal in literals where !list.contains(where: { $0.text == literal && $0.consumedCount == composition.count }) {
             list.append(ConversionCandidate(text: literal, consumedCount: composition.count, source: .literal))
+        }
+        // 英数字モードでは原文と全角を先頭に置き、横スクロールせず選べるようにする。
+        let fullWidth = reading.applyingTransform(.fullwidthToHalfwidth, reverse: true) ?? reading
+        if state.mode == .alphabet || state.mode == .number {
+            let preferred = [reading, fullWidth]
+            list.removeAll { preferred.contains($0.text) && $0.consumedCount == composition.count }
+            var leading: [ConversionCandidate] = []
+            for text in preferred where !leading.contains(where: { $0.text == text }) {
+                leading.append(ConversionCandidate(text: text, consumedCount: composition.count, source: .literal))
+            }
+            list.insert(contentsOf: leading, at: 0)
+        } else if fullWidth != reading, !list.contains(where: { $0.text == fullWidth && $0.consumedCount == composition.count }) {
+            list.append(ConversionCandidate(text: fullWidth, consumedCount: composition.count, source: .literal))
         }
         state.candidates = list
         state.candidatesArePredictions = false

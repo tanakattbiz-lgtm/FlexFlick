@@ -62,7 +62,7 @@ public final class AzooKeyConverter: JapaneseConverting {
             N_best: 10,
             needTypoCorrection: settings.typoCorrection,
             requireJapanesePrediction: settings.predictionEnabled,
-            requireEnglishPrediction: false,
+            requireEnglishPrediction: settings.predictionEnabled,
             keyboardLanguage: .ja_JP,
             learningType: settings.learningEnabled ? .inputAndOutput : .nothing,
             shouldResetMemory: resetMemory,

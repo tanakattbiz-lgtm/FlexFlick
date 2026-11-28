@@ -169,12 +169,57 @@ struct InputEngineTests {
         #expect(document.fullText == "かんじ")
     }
 
-    @Test func alphabetModeInsertsDirectly() {
+    @Test func alphabetModeComposesAndTogglesCase() {
         engine.setMode(.alphabet)
         engine.perform(.input("a"))
         engine.perform(.toggleCase)
         #expect(document.fullText == "A")
+        #expect(engine.state.isComposing)
+        engine.perform(.returnKey)
+        #expect(document.fullText == "A")
         #expect(!engine.state.isComposing)
+    }
+
+    @Test(arguments: [KeyboardMode.alphabet, .number])
+    func alphanumericCandidatesIncludeFullWidthAndReplaceReading(mode: KeyboardMode) throws {
+        engine.setMode(mode)
+        let reading = mode == .alphabet ? "Abc123" : "123.45"
+        let expected = mode == .alphabet ? "Ａｂｃ１２３" : "１２３．４５"
+        converter.dictionary[reading] = [("予測候補", nil)]
+        reading.forEach { engine.perform(.input(String($0))) }
+        #expect(engine.state.composingText == reading)
+        #expect(document.committedBefore.isEmpty)
+        #expect(engine.state.candidates.prefix(2).map(\.text) == [reading, expected])
+        #expect(engine.state.candidates.contains { $0.text == "予測候補" })
+        let index = try #require(engine.state.candidates.firstIndex { $0.text == expected })
+        engine.selectCandidate(at: index)
+        #expect(document.fullText == expected)
+        #expect(!engine.state.isComposing)
+        engine.perform(.undo)
+        #expect(engine.state.composingText == reading)
+        engine.perform(.deleteBackward)
+        #expect(engine.state.composingText == String(reading.dropLast()))
+    }
+
+    @Test func alphabetSpaceCommitsWordAndInsertsSpace() {
+        engine.setMode(.alphabet)
+        engine.perform(.input("hello"))
+        engine.perform(.space)
+        #expect(document.fullText == "hello ")
+        #expect(!engine.state.isComposing)
+        engine.perform(.input("world"))
+        engine.setMode(.kana)
+        #expect(document.committedBefore == "hello world")
+        #expect(!engine.state.isComposing)
+    }
+
+    @Test func fullWidthCandidateWorksWithoutConverter() {
+        let engine = InputEngine(document: document, converter: nil)
+        engine.setMode(.number)
+        engine.perform(.input("123"))
+        #expect(engine.state.candidates.map(\.text) == ["123", "１２３"])
+        engine.selectCandidate(at: 1)
+        #expect(document.fullText == "１２３")
     }
 
     @Test func switchingModeCommitsComposition() {
